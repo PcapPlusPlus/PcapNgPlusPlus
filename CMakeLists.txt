@@ -25,6 +25,21 @@ if(PCAPNGPP_BUILD_COVERAGE)
   add_link_options(--coverage)
 endif()
 
+# AddressSanitizer and UndefinedBehaviorSanitizer for everything, legacy included. UBSan aborts on its first report
+# (no recovery), so a report fails the case instead of only printing a warning.
+#
+# The nonnull-attribute check is off: legacy's writer calls memcpy(dst, NULL, 0) for blocks and options without
+# options to copy (light_internal.c, light_pcapng.c). That's undefined behavior, but it copies nothing, so it can't
+# change a dump, and with glibc's __nonnull declarations it would fail every write and append case. Every other check
+# stays on; the new backend's sanitizer gate will keep this one on too.
+option(PCAPNGPP_BUILD_SANITIZERS "Build with AddressSanitizer and UndefinedBehaviorSanitizer (GCC or Clang)" OFF)
+if(PCAPNGPP_BUILD_SANITIZERS)
+  set(_PCAPNGPP_SANITIZER_FLAGS -fsanitize=address,undefined -fno-sanitize=nonnull-attribute
+                                -fno-sanitize-recover=undefined -fno-omit-frame-pointer)
+  add_compile_options(${_PCAPNGPP_SANITIZER_FLAGS})
+  add_link_options(${_PCAPNGPP_SANITIZER_FLAGS})
+endif()
+
 # The legacy LightPcapNg reference implementation, built with PcapPlusPlus's own CMakeLists.txt so that the flags and
 # sources match what PcapPlusPlus ships. It defines the OBJECT library `light_pcapng` and the LIGHT_PCAPNG_ZSTD option.
 add_subdirectory(legacy)

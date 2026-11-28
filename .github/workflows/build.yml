@@ -273,6 +273,35 @@ jobs:
             cd conformance
             python -m pytest --tool-path=../build/conformance/tool/pcapng-conformance-tool
 
+  # ASan and UBSan on legacy, as corpus hygiene: a golden is only valid if legacy's result doesn't depend on undefined
+  # behavior. A sanitizer report aborts the tool, so the case no longer matches its golden and fails, unless it's a
+  # known legacy bug in conformance/sanitizer_known_issues.json. Leak detection is off: legacy's leaks don't change a
+  # dump, and they're triaged into divergences.yaml instead. The new backend will get all three sanitizers as a gate.
+  sanitizers:
+    name: sanitizers (legacy, ASan + UBSan)
+    runs-on: ubuntu-latest
+    container: seladb/ubuntu2604
+    env:
+      ASAN_OPTIONS: detect_leaks=0:abort_on_error=1
+      UBSAN_OPTIONS: print_stacktrace=1
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Configure
+        run: cmake -DPCAPNGPP_BUILD_SANITIZERS=ON -DCMAKE_BUILD_TYPE=RelWithDebInfo -DLIGHT_PCAPNG_ZSTD=ON -S . -B "$BUILD_DIR"
+
+      - name: Build
+        run: cmake --build "$BUILD_DIR" -j
+
+      - name: Conformance tests
+        run: |
+          python3 -m venv .venv
+          . .venv/bin/activate
+          python3 -m pip install -r conformance/requirements.txt
+          cd conformance
+          python3 -m pytest --sanitizer-mode --tool-path="../$BUILD_DIR/conformance/tool/pcapng-conformance-tool"
+
   # Legacy behaves the same on every platform (its only #ifs are min/max macro workarounds), so Linux builds measure
   # all of it. Coverage counts the code the 11 ext functions can reach (see conformance/coverage/). Like PcapPlusPlus: GCC --coverage, gcovr, Codecov. The build without zstd covers the fallbacks in
   # light_compression.c; Codecov merges the two uploads.

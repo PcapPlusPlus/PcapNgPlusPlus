@@ -88,6 +88,17 @@ Coverage counts the legacy code the 11 ext functions can reach. `conformance/cov
 
 The job uploads the report to Codecov and fails the Codecov check if coverage drops.
 
+To run the sanitizer job locally (ASan and UBSan on legacy; a report fails the case):
+
+```bash
+cmake -S . -B build-san -DPCAPNGPP_BUILD_SANITIZERS=ON -DCMAKE_BUILD_TYPE=RelWithDebInfo -DLIGHT_PCAPNG_ZSTD=ON
+cmake --build build-san
+cd conformance
+ASAN_OPTIONS=detect_leaks=0:abort_on_error=1 python3 -m pytest --sanitizer-mode --tool-path=../build-san/conformance/tool/pcapng-conformance-tool
+```
+
+If a new case fails only there, legacy hits undefined behavior on it, and its golden can't be trusted. Change the case so it doesn't, or, for a known legacy bug, add it to `conformance/sanitizer_known_issues.json` with the reason.
+
 `conformance/.clang-format` is a copy of PcapPlusPlus's config. Format with `clang-format` 19.1.6; `pip install clang-format==19.1.6` provides it.
 
 To sync `legacy/` with PcapPlusPlus:
