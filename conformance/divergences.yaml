@@ -1,0 +1,166 @@
+# Where the new implementation deliberately behaves differently from legacy.
+#
+# Goldens record what legacy does, bugs included. Each entry here names a legacy bug, the tests whose goldens show
+# it, and what the new code does instead. tests/test_divergences.py checks this file; for a backend other than
+# legacy, a test an entry covers is compared with the entry's expected dump instead of the golden.
+#
+# Fields:
+#   id              unique, kebab-case
+#   issue           the GitHub issue
+#   decision        fix: the new code behaves as `expected` says
+#                   keep: the new code reproduces legacy; the entry documents why
+#   summary         one line
+#   legacy          what legacy does
+#   expected        what the new code does
+#   cases           patterns over test IDs (relative to tests/, as pytest shows them), where * matches anything. Each
+#                   must match a test, and a test may belong to one entry only.
+#   expected_dumps  {test ID: file under conformance/divergences/}: the new code's dump for that test, recorded and
+#                   reviewed in M4. Until then, a covered test fails for a new backend with the expected behavior.
+
+- id: zstd-read-all-interfaces-rewind
+  issue: https://github.com/PcapPlusPlus/PcapNgPlusPlus/issues/12
+  decision: fix
+  summary: read_all_interfaces on a .zst file returns no packets, or hangs when the file is large
+  legacy: >-
+    light_pcapng_open_read() with read_all_interfaces scans the file for interfaces, then rewinds with fseek() on the
+    raw file. That doesn't reset the zstd stream, so reading continues in the wrong place: no packets, or, when the
+    file is larger than the decompression buffer, a read loop that never ends.
+  expected: The same packets as in default mode, with every interface known from the start.
+  cases:
+    - "test_read.py::test_read[*.zst/all_interfaces]"
+
+- id: long-option-heap-overflow
+  issue: https://github.com/PcapPlusPlus/PcapNgPlusPlus/issues/13
+  decision: fix
+  summary: Writing a 65535-byte comment overflows the heap
+  legacy: >-
+    light_create_option() pads the option length to a multiple of 4 in a uint16_t. 65535 wraps to 0, so it copies
+    65535 bytes into a 0-byte allocation and crashes.
+  expected: The option is written in full (its length field holds 65535; the padding is computed in a wider type).
+  cases:
+    - "test_write.py::test_write[comments/length_65535]"
+    - "test_write.py::test_write[fileinfo/comment_length_65535]"
+
+- id: plain-file-with-zst-name-hangs
+  issue: https://github.com/PcapPlusPlus/PcapNgPlusPlus/issues/14
+  decision: fix
+  summary: Reading an uncompressed file whose name contains .zst hangs
+  legacy: >-
+    The reader picks zstd by the file name. On data that isn't zstd, ZSTD_decompressStream() keeps failing without
+    consuming input, and the read loop never ends.
+  expected: The open or the first read fails cleanly; no packets.
+  cases:
+    - "test_write.py::test_write[compression/level_0_zst_name]"
+    - "test_write.py::test_write[compression/level_negative]"
+
+- id: append-to-zstd-corrupts-file
+  issue: https://github.com/PcapPlusPlus/PcapNgPlusPlus/issues/15
+  decision: fix
+  summary: Appending to a .zst file makes it unreadable
+  legacy: >-
+    light_pcapng_open_append() reads the compressed file, then reopens it with fopen(..., "ab") and appends
+    uncompressed blocks after the zstd stream. Reading the result hangs.
+  expected: Opening a compressed file for append fails cleanly, and the file is left unchanged.
+  cases:
+    - "test_append.py::test_append[*.zst/packets]"
+    - "test_append.py::test_append[*.zst/new_link_type]"
+
+- id: unchecked-body-allocation
+  issue: https://github.com/PcapPlusPlus/PcapNgPlusPlus/issues/16
+  decision: fix
+  summary: An unchecked allocation for a block body aborts on 32-bit MSVC
+  legacy: >-
+    light_read_record() allocates the body (length - 12 bytes, as a uint32_t) without checking the result. A
+    garbage length asks for nearly 4 GB; on 32-bit MSVC the failed allocation's null pointer goes to fread(), which
+    aborts the process. Elsewhere the read fails cleanly.
+  expected: A block longer than the rest of the file is a clean read error, without allocating it, on every platform.
+  # The bit flips that reach this are left out of the corpus (generator/legacy_model.py): their legacy result
+  # differs between platforms. With this fix the new code's result doesn't, so they can come back in M4 with
+  # expected dumps.
+  cases: []
+
+- id: sections-do-not-reset-interfaces
+  issue: https://github.com/PcapPlusPlus/PcapNgPlusPlus/issues/17
+  decision: fix
+  summary: A new section doesn't reset the interface list, so its packets get the wrong link types
+  legacy: >-
+    Interfaces accumulate across sections. A packet on interface 0 of the second section gets interface 0 of the
+    first section, with its link type and resolution.
+  expected: >-
+    Each SHB starts a new interface list, as the spec says: interface IDs refer to the IDBs of the packet's own
+    section.
+  cases:
+    - "test_read.py::test_read[generated/sections/two.pcapng/*]"
+    - "test_read.py::test_read[generated/sections/three.pcapng/*]"
+    - "test_read.py::test_read[generated/sections/second_without_idb.pcapng/*]"
+
+- id: big-endian-sections
+  issue: https://github.com/PcapPlusPlus/PcapNgPlusPlus/issues/18
+  decision: fix
+  summary: Big-endian sections are misread
+  legacy: >-
+    The SHB byte-order magic is never checked (a TODO in the source); every field is read as little-endian. The SHB
+    length then reads as hundreds of MB, the read fails, and the file has no file info or packets.
+  expected: The byte-order magic is honored, and big-endian sections read like little-endian ones.
+  cases:
+    - "test_read.py::test_read[generated/sections/big_endian.pcapng/*]"
+    - "test_read.py::test_read[generated/sections/little_then_big_endian.pcapng/*]"
+
+- id: zero-length-option-ends-list
+  issue: https://github.com/PcapPlusPlus/PcapNgPlusPlus/issues/19
+  decision: fix
+  summary: A zero-length option ends the option list, so later options are lost
+  legacy: >-
+    __parse_options() rejects an option whose padded length is 0, which also stops it reading any option after it.
+    An empty comment, OS or if_tsresol therefore hides every option that follows it, and the empty option itself
+    reads as absent.
+  expected: >-
+    A zero-length option is an option with an empty value; parsing continues after it. An empty string option reads
+    as an empty string, and a zero-length if_tsresol is ignored.
+  cases:
+    - "test_read.py::test_read[generated/options/empty_option_ends_list.pcapng/*]"
+    - "test_read.py::test_read[generated/timestamps/tsresol_zero_length.pcapng/*]"
+    - "test_read.py::test_read[generated/shb/empty_os.pcapng/*]"
+    - "test_read.py::test_read[generated/epb/empty_comment.pcapng/*]"
+
+- id: tsresol-overflow
+  issue: https://github.com/PcapPlusPlus/PcapNgPlusPlus/issues/20
+  decision: fix
+  summary: if_tsresol values whose ticks per second don't fit in 32 bits give wrong timestamps
+  legacy: >-
+    Ticks per second are computed in a uint32_t, so 10^10 and up, and 2^32 and up, wrap (2^32 becomes 0, which
+    zeroes every timestamp).
+  expected: >-
+    Ticks per second are computed in 64 bits, and timestamps are converted without overflow. A resolution that
+    doesn't fit in 64 bits (10^20 and up, 2^64 and up) is treated as unknown: timestamps are 0.
+  cases:
+    - "test_read.py::test_read[generated/timestamps/tsresol_10.pcapng/*]"
+    - "test_read.py::test_read[generated/timestamps/tsresol_12.pcapng/*]"
+    - "test_read.py::test_read[generated/timestamps/tsresol_19.pcapng/*]"
+    - "test_read.py::test_read[generated/timestamps/tsresol_20.pcapng/*]"
+    - "test_read.py::test_read[generated/timestamps/tsresol_127.pcapng/*]"
+    - "test_read.py::test_read[generated/timestamps/tsresol_160.pcapng/*]"
+    - "test_read.py::test_read[generated/timestamps/tsresol_191.pcapng/*]"
+    - "test_read.py::test_read[generated/timestamps/tsresol_255.pcapng/*]"
+
+- id: spb-without-interface-link-type
+  issue: https://github.com/PcapPlusPlus/PcapNgPlusPlus/issues/21
+  decision: fix
+  summary: An SPB in a section without an IDB has no link type set
+  legacy: light_get_next_packet() leaves data_link unwritten for such an SPB (the dump shows the tool's 0xA5A5 fill).
+  expected: The link type is 0xFFFF, as for an EPB whose interface doesn't exist.
+  cases:
+    - "test_read.py::test_read[generated/interfaces/spb_without_idb.pcapng/*]"
+
+- id: timestamps-32-bit-tv-sec
+  issue: https://github.com/PcapPlusPlus/PcapNgPlusPlus/issues/22
+  decision: keep
+  summary: With a 32-bit tv_sec, timestamps after January 2038 wrap, and negative ones are written as 2106
+  legacy: >-
+    The ext API returns and takes timestamps as struct timespec. Where tv_sec is 32 bits (32-bit MinGW), later
+    timestamps can't be represented, and the writer masks tv_sec to 32 unsigned bits.
+  expected: >-
+    The same as legacy while PcapPlusPlus uses the C API: struct timespec can't hold these values. A C++ interface
+    with 64-bit seconds would fix it (an open question in docs/PLAN.md).
+  # Handled by the 32-bit expected-failure rule in tests/conftest.py; the goldens hold the correct 64-bit values.
+  cases: []

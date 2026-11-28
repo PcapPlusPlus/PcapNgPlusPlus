@@ -48,28 +48,28 @@ Blocks are dispatched in `parse_by_block_type()` (`light_pcapng.c:100`). It has 
 
 | Behavior | Where | Inputs | Status |
 | --- | --- | --- | --- |
-| SHB byte-order magic never checked (TODO in source) | `light_pcapng.c:112` | Big-endian files | Covered: `sections/big_endian`, `sections/little_then_big_endian` |
+| SHB byte-order magic never checked (TODO in source) | `light_pcapng.c:112` | Big-endian files | Covered: `sections/big_endian`, `sections/little_then_big_endian` ([#18](https://github.com/PcapPlusPlus/PcapNgPlusPlus/issues/18)) |
 | Options parsed recursively, one stack frame each | `__parse_options` | 10k–100k tiny options; reduced `ulimit -s` | Covered: `options/many` (2000 options); a reduced `ulimit -s` is left for the sanitizer job |
-| `if_tsresol`: below 128 is 10^n, 128 and above is 2^(n−128), in a `uint32_t` | `light_pcapng_ext.c:158` | 0, 6, 9, 10, 19, 20, 127, 128, 159, 160, 255, zero-length option | Covered: `idb/tsresol_*` and `timestamps/tsresol_*` (0 to 255), zero-length and 2-byte options |
+| `if_tsresol`: below 128 is 10^n, 128 and above is 2^(n−128), in a `uint32_t` | `light_pcapng_ext.c:158` | 0, 6, 9, 10, 19, 20, 127, 128, 159, 160, 255, zero-length option | Covered: `idb/tsresol_*` and `timestamps/tsresol_*` (0 to 255), zero-length and 2-byte options ([#20](https://github.com/PcapPlusPlus/PcapNgPlusPlus/issues/20)) |
 | Timestamp seconds of 0 or above `MAXIMUM_PACKET_SECONDS_VALUE` zeroed | `light_get_next_packet` | Each boundary, at each resolution | Covered: `timestamps/boundaries_*` at five resolutions, `write/timestamps/` |
 | `interface_id` ≥ interface count gives link type `0xFFFF` and timestamp 0 | `light_get_next_packet` | ID = count, `UINT32_MAX` | Covered: `interfaces/id_equals_count`, `id_max`, `epb_without_idb`, `spb_without_idb` |
 | IDBs beyond `MAX_SUPPORTED_INTERFACE_BLOCKS` dropped | `__append_interface_block_to_file_info` | Max, max+1, packets referencing dropped interfaces | Covered: `interfaces/exactly_max`, `max_plus_one`, `forty`, `too_many_interfaces.pcapng` |
 | IDBs after packets picked up by the read loop | `light_get_next_packet` | IDB between packets, IDB after last packet | Covered: `interfaces/idb_between_packets`, `idb_after_last_packet`, `packet_before_its_idb` |
-| Second SHB does not reset the interface list (verified: a later section's packets on its interface 0 get the first section's interface 0, so the wrong link type) | `light_get_next_packet` | Two- and three-section files | Covered: `sections/two`, `three`, `second_without_idb` |
+| Second SHB does not reset the interface list (verified: a later section's packets on its interface 0 get the first section's interface 0, so the wrong link type) | `light_get_next_packet` | Two- and three-section files | Covered: `sections/two`, `three`, `second_without_idb` ([#17](https://github.com/PcapPlusPlus/PcapNgPlusPlus/issues/17)) |
 | EPB and SPB captured length clamped (PcapPlusPlus patches #2180, #2320) | Parse and read paths | Captured length = original length, captured length larger than the block | Covered: `blocks/epb_captured_beyond_block*`, `blocks/spb_original_beyond_block`, `SpbOverlongOriginalLength.pcapng` |
 | Option length validated against remaining space | `__parse_options` | Off by one in each direction, `max_len` ≤ 0 | Covered: `options/*_length_too_long`, `*_length_0xffff`, `*_unpadded`, bit flips in option lengths |
 | Raw copy of unknown blocks | `default` case | Block length 12, 13–15, not a multiple of 4, huge | Covered: `blocks/*` (lengths 12 to 15 and 64 KB); lengths below 12 or beyond the file are left out (not deterministic) |
 | zstd I/O layer | `light_io.c`, zstd | Every block type compressed; frame boundary falling mid-block | Covered: `zstd/*` (raw frames, boundaries mid-record, larger than the decompression buffer, truncated) |
-| `read_all_interfaces` rewinds with `fseek()` on the raw file, which doesn't reset the zstd stream, so a compressed file yields no packets (found by the tool) | `light_pcapng_open_read`, `light_set_pos` | Every `.zst` case with `--all-interfaces` | Covered; recorded in the goldens |
+| `read_all_interfaces` rewinds with `fseek()` on the raw file, which doesn't reset the zstd stream, so a compressed file yields no packets (found by the tool) | `light_pcapng_open_read`, `light_set_pos` | Every `.zst` case with `--all-interfaces` | Covered; recorded in the goldens ([#12](https://github.com/PcapPlusPlus/PcapNgPlusPlus/issues/12)) |
 | `assert()` aborts on malformed input in Debug builds only; Release reads through | `light_read_record` | Goldens from Release; non-pcapng and truncated inputs | Covered: goldens come from Release; truncation and bit flips give the malformed inputs |
-| Timestamps after January 2038 wrap negative where `timespec::tv_sec` is 32-bit, such as 32-bit MinGW (found by CI) | `light_get_next_packet` | `pcapng-example.pcapng` (year 2061); expected failures on those platforms until the new code fixes it | Covered; recorded in the goldens |
-| Where `tv_sec` is 32-bit, the writer masks it to 32 unsigned bits, so a negative timestamp is written as a date in 2106 instead of being rejected (found by CI) | `light_write_packet` | `write/timestamps/negative`, `write/timestamps/beyond_max_writable`; expected failures on those platforms | Covered; recorded in the goldens |
-| A 65535-byte option (packet or file comment) overflows the heap: the length is padded to a multiple of 4 in a `uint16_t`, which wraps to 0, then 65535 bytes are copied into a 0-byte allocation (found by write cases) | `light_create_option` | `write/comments/length_65535`, `write/fileinfo/comment_length_65535` (recorded as crashes) | Covered; recorded in the goldens |
-| An uncompressed file whose name contains `.zst` hangs the reader: the zstd stream never ends (found by write cases) | `read_zstd_compressed` | `write/compression/level_0_zst_name`, `write/compression/level_negative` (recorded as hangs) | Covered; recorded in the goldens |
-| Appending to a `.zst` file writes uncompressed blocks after the zstd stream, so the file can no longer be read; the reader hangs (found by append cases) | `light_pcapng_open_append`, `light_open` | `append/.../pcapng-example.pcapng.zst/packets` and `/new_link_type` (recorded as hangs) | Covered; recorded in the goldens |
+| Timestamps after January 2038 wrap negative where `timespec::tv_sec` is 32-bit, such as 32-bit MinGW (found by CI) | `light_get_next_packet` | `pcapng-example.pcapng` (year 2061); expected failures on those platforms until the new code fixes it | Covered; recorded in the goldens ([#22](https://github.com/PcapPlusPlus/PcapNgPlusPlus/issues/22)) |
+| Where `tv_sec` is 32-bit, the writer masks it to 32 unsigned bits, so a negative timestamp is written as a date in 2106 instead of being rejected (found by CI) | `light_write_packet` | `write/timestamps/negative`, `write/timestamps/beyond_max_writable`; expected failures on those platforms | Covered; recorded in the goldens ([#22](https://github.com/PcapPlusPlus/PcapNgPlusPlus/issues/22)) |
+| A 65535-byte option (packet or file comment) overflows the heap: the length is padded to a multiple of 4 in a `uint16_t`, which wraps to 0, then 65535 bytes are copied into a 0-byte allocation (found by write cases) | `light_create_option` | `write/comments/length_65535`, `write/fileinfo/comment_length_65535` (recorded as crashes) | Covered; recorded in the goldens ([#13](https://github.com/PcapPlusPlus/PcapNgPlusPlus/issues/13)) |
+| An uncompressed file whose name contains `.zst` hangs the reader: the zstd stream never ends (found by write cases) | `read_zstd_compressed` | `write/compression/level_0_zst_name`, `write/compression/level_negative` (recorded as hangs) | Covered; recorded in the goldens ([#14](https://github.com/PcapPlusPlus/PcapNgPlusPlus/issues/14)) |
+| Appending to a `.zst` file writes uncompressed blocks after the zstd stream, so the file can no longer be read; the reader hangs (found by append cases) | `light_pcapng_open_append`, `light_open` | `append/.../pcapng-example.pcapng.zst/packets` and `/new_link_type` (recorded as hangs) | Covered; recorded in the goldens ([#15](https://github.com/PcapPlusPlus/PcapNgPlusPlus/issues/15)) |
 | The writer calls `memcpy(dst, NULL, 0)` for a block or option list with nothing to copy: undefined behavior, harmless in practice since nothing is copied. GCC's UBSan reports it through glibc's `__nonnull` declarations (found by the sanitizer job) | `__get_option_size`, `light_pcapng_to_file_stream` | Every write and append case; the legacy sanitizer job turns off the `nonnull-attribute` check for it | Triaged |
-| Legacy doesn't check `calloc()` for a block body. A garbage length (for example after a damaged block) asks for nearly 4 GB, and on 32-bit MSVC the failed allocation's null pointer goes to `fread()`, which aborts the process; elsewhere the read fails cleanly (found by CI) | `light_read_record` | Bit flips in the SHB, IDB and EPB lengths; left out of the corpus because the result differs between platforms (see `generator/legacy_model.py`), for the sanitizer job | Excluded |
-| With `read_all_interfaces`, a `.zst` file larger than the decompression buffer hangs instead of returning no packets: the same rewind bug (found by the generator) | `light_pcapng_open_read`, `read_zstd_compressed` | `generated/zstd/large.pcapng.zst` in `all_interfaces` mode (recorded as a hang) | Covered; recorded in the goldens |
+| Legacy doesn't check `calloc()` for a block body. A garbage length (for example after a damaged block) asks for nearly 4 GB, and on 32-bit MSVC the failed allocation's null pointer goes to `fread()`, which aborts the process; elsewhere the read fails cleanly (found by CI) | `light_read_record` | Bit flips in the SHB, IDB and EPB lengths; left out of the corpus because the result differs between platforms (see `generator/legacy_model.py`), for the sanitizer job | Excluded ([#16](https://github.com/PcapPlusPlus/PcapNgPlusPlus/issues/16)) |
+| With `read_all_interfaces`, a `.zst` file larger than the decompression buffer hangs instead of returning no packets: the same rewind bug (found by the generator) | `light_pcapng_open_read`, `read_zstd_compressed` | `generated/zstd/large.pcapng.zst` in `all_interfaces` mode (recorded as a hang) | Covered; recorded in the goldens ([#12](https://github.com/PcapPlusPlus/PcapNgPlusPlus/issues/12)) |
 
 Measure branch coverage on both implementations. On legacy, it shows the corpus is complete. On the new code, it flags branches the rewrite added that the spec-driven cases don't reach yet.
 
@@ -151,7 +151,8 @@ conformance/
 │   ├── read/               # <case ID>/<mode>.json
 │   ├── write/              # <case ID>.json
 │   └── append/             # <corpus case ID>/<script>.json
-├── divergences.yaml        # (planned) intentional old != new, each with an issue link
+├── divergences.yaml        # intentional old != new, each with an issue link
+├── divergences/            # (M4) expected dumps of the new code, for the cases divergences.yaml covers
 ├── sanitizer_known_issues.json  # legacy bugs a sanitizer build reports, expected to fail with --sanitizer-mode
 ├── tool/                   # pcapng-conformance-tool (C++14)
 │   ├── Backend.h/.cpp      # result and script types, the Backend interface
@@ -208,7 +209,7 @@ The format is specified in `conformance/README.md`. Its main properties:
 
 - Goldens are generated once from the legacy backend with `--regen-golden` and committed. Regenerating needs a Release build with zstd and a 64-bit `timespec::tv_sec`; `scripts/sync-legacy.sh` does it after each sync.
 - A case where legacy crashed is recorded as `{"crash": true}`, and one where it hung as `{"hang": true}`. For those cases, the new backend must return a clean error.
-- `divergences.yaml` overrides the golden for intentional bug fixes. Each entry has a case ID, an issue number, a reason and the expected dump. It also serves as the migration changelog.
+- `divergences.yaml` overrides the golden for intentional bug fixes. Each entry has an ID, an issue, a decision (`fix` or `keep`), the legacy and expected behavior, and the tests it covers, as patterns. For a backend other than legacy, a covered test is compared with the entry's expected dump under `divergences/` instead of the golden; until that dump is recorded in M4, the test fails with the expected behavior. `test_divergences.py` checks the file. It also serves as the migration changelog.
 - After legacy is deleted, the goldens become the spec and the rest of the suite runs unchanged.
 
 ### pytest layer
@@ -217,7 +218,7 @@ The format is specified in `conformance/README.md`. Its main properties:
 - One subprocess per case and operation, so crashes and hangs are reported per case.
 - Test IDs look like `test_read[real_world/pcapplusplus/.../igmp.pcapng/default]`, `test_write[comments/length_255]` and `test_append[real_world/.../igmp.pcapng/packets]`.
 - Modules:
-  - existing: `test_read`, `test_write`, `test_append`, each with a stale-golden check; `test_metamorphic`; and `test_generator` (determinism, python-pcapng cross-check, exact bytes);
+  - existing: `test_read`, `test_write`, `test_append`, each with a stale-golden check; `test_metamorphic`; `test_generator` (determinism, python-pcapng cross-check, exact bytes); `test_divergences`; and `test_coverage_config`;
   - planned: `test_differential` (skipped when legacy isn't built).
 - Options:
   - `--tool-path`, `--backend`, `--regen-golden`, `--case-timeout` (default 10 seconds, 3 when the golden is a hang), `--generated-dir`, `--sanitizer-mode`.
@@ -314,10 +315,10 @@ Moved out of M2: every spec block type and option code in every variant, and the
 - [ ] Every reachable line and branch covered or listed with a reason (now 95.6% of lines and 75.1% of branches; the remaining gap is listed under Axis 2)
 - [x] Inputs where legacy crashes or hangs are recorded as `crash` and `hang` goldens
 - [x] ASan and UBSan job on legacy, as corpus hygiene (`PCAPNGPP_BUILD_SANITIZERS`, `--sanitizer-mode`)
-- [ ] One-time triage of legacy's ASan, UBSan and LSan reports into `divergences.yaml`
+- [x] One-time triage of legacy's sanitizer reports: ASan and UBSan report nothing beyond the triaged `memcpy(dst, NULL, 0)` pattern, which has no visible behavior. Leaks don't change a dump, so they aren't divergences; the M4 LSan gate covers them.
 - [ ] Memory shim and legacy baselines committed
 - [ ] Benchmarks and legacy baseline numbers
-- [ ] Known legacy bugs triaged into `divergences.yaml`
+- [x] Known legacy bugs triaged into `divergences.yaml`: 10 to fix, 1 to keep (the 32-bit `tv_sec` limit of the C API), each with an issue (#12 to #22)
 
 ### M4: New implementation
 
@@ -337,14 +338,11 @@ Moved out of M2: every spec block type and option code in every variant, and the
 ## Open questions
 
 - [ ] Must the new writer produce byte-identical files, or is "both readers decode each other's output identically" enough?
-- [ ] Big-endian files: keep legacy's misparse, or fix it and record a divergence?
-- [ ] Multi-section files: should a new SHB reset the interface list (spec behavior)?
 - [ ] Should the new code interpret more options (`if_tsoffset`, `epb_flags`), or keep the legacy subset for now?
 - [ ] Does the C ext API stay as a compatibility shim, or does PcapPlusPlus move straight to a C++ interface?
 - [ ] Memory and performance tolerances: are 110% peak heap and 95% throughput the right numbers?
 - [ ] Are the external corpora's licenses compatible with committing their files? (PcapPlusPlus's are: Unlicense.)
 - [ ] Should write scripts be able to put interfaces in the file info passed to `light_pcapng_open_write()`? The ext API allows it, and it covers the loop that writes those IDBs, but PcapPlusPlus never does it.
-- [ ] Which legacy bugs should the new code fix rather than reproduce (the 65535-byte option overflow, the `.zst` hangs, the 32-bit timestamp handling)? Each fix becomes a divergence entry.
 - [ ] Final home of the new implementation: its own library, or inside PcapPlusPlus?
 
 ## Decision log
@@ -390,3 +388,7 @@ Moved out of M2: every spec block type and option code in every variant, and the
 | 2026-11-28 | Coverage excludes the legacy code the 11 ext functions can't reach: 3 whole files, and 28 functions in the others, with gcovr's `exclude` and `exclude-function`. This replaces the earlier decision to count all of LightPcapNg. | A third of LightPcapNg can't be reached through the API PcapPlusPlus uses, so the full total topped out near 60% and said little about the suite. The list comes from a static reachability analysis, and a test keeps it in sync with the sources, so reachable code is never excluded. |
 | 2026-11-28 | Legacy runs under ASan and UBSan as corpus hygiene, failing only on reports outside `sanitizer_known_issues.json`; no LSan for legacy. Zero reports from all three sanitizers is a gate for the new backend only. | Legacy has known memory bugs and won't be fixed, so "zero reports" can't hold for it; what matters for legacy is that no golden depends on undefined behavior. Leaks don't change a dump. |
 | 2026-11-28 | The legacy sanitizer job turns off UBSan's `nonnull-attribute` check | Legacy's writer calls `memcpy(dst, NULL, 0)` on every write; it copies nothing, so it can't change a dump. Listing the 99 affected cases as known failures instead would hide any other report in them. |
+| 2026-11-28 | Big-endian sections are read correctly, a divergence from legacy's misparse (#18) | Decided in the divergence triage; see `conformance/divergences.yaml` |
+| 2026-11-28 | Each SHB starts a new interface list, as the spec says, a divergence (#17) | Decided in the divergence triage; see `conformance/divergences.yaml` |
+| 2026-11-28 | The new code fixes 10 of the 11 legacy bugs found so far; it keeps the 32-bit `tv_sec` limit, which the C API's `struct timespec` imposes (#12 to #22) | Decided in the divergence triage; see `conformance/divergences.yaml` |
+| 2026-11-28 | Divergence entries list the tests they cover as patterns, and expected dumps are recorded in M4 | The expected behavior is decided now and tracked in an issue; its dump can only come from the new code |

@@ -41,19 +41,19 @@ def test_read(case_id, path, mode, tool, backend, regen_golden, request):
     golden = golden_path(case_id, mode)
     expect_failure_if_timestamps_overflow(request, tool, golden, regen_golden)
     actual, crash = tool.read(backend, path, READ_MODES[mode], case_timeout(golden, regen_golden))
-    compare_with_golden(golden, actual, crash, regen_golden)
+    compare_with_golden(golden, actual, crash, regen_golden, request, backend)
 
 
 MISSING_FILE_NAMES = ["missing.pcapng", "missing.pcapng.zst"]
 
 
 @pytest.mark.parametrize("name", MISSING_FILE_NAMES)
-def test_read_missing_file(name, tool, backend, regen_golden, tmp_path):
+def test_read_missing_file(name, tool, backend, regen_golden, tmp_path, request):
     """light_pcapng_open_read() on a file that doesn't exist; a .zst name goes through the decompressing open."""
     if is_zstd_case(name) and not tool.info["zstd"]:
         pytest.skip("tool built without zstd")
     actual, crash = tool.read(backend, tmp_path / name, [])
-    compare_with_golden(READ_GOLDEN_DIR / "missing" / f"{name}.json", actual, crash, regen_golden)
+    compare_with_golden(READ_GOLDEN_DIR / "missing" / f"{name}.json", actual, crash, regen_golden, request, backend)
 
 
 
