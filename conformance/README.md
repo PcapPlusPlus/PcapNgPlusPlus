@@ -71,6 +71,7 @@ How the result is judged:
 | `--regen-golden` | Write the goldens instead of comparing, and delete stale ones. Legacy backend only; needs a Release build with zstd and a 64-bit `tv_sec`. |
 | `--case-timeout=<seconds>` | Per-run timeout (default: 10) |
 | `--generated-dir=<dir>` | Write the generated cases here and keep them, instead of in a temporary directory, to inspect them |
+| `--sanitizer-mode` | The tool is a sanitizer build (`PCAPNGPP_BUILD_SANITIZERS=ON`): cases listed in `sanitizer_known_issues.json` are strict expected failures, and `--regen-golden` is refused |
 
 A golden records whatever legacy does, bugs included. For example, `pcapng-example.pcapng.zst` in `all_interfaces` mode has 0 packets, because of the rewind bug in `docs/PLAN.md`. A deliberate fix in the new code will go in `divergences.yaml`; the golden is never edited to match the fix.
 

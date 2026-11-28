@@ -19,6 +19,7 @@ CORPUS_DIR = CONFORMANCE_DIR / "corpus"
 WRITE_CASES_DIR = CONFORMANCE_DIR / "cases" / "write"
 APPEND_CASES_DIR = CONFORMANCE_DIR / "cases" / "append"
 GOLDEN_DIR = CONFORMANCE_DIR / "golden"
+SANITIZER_KNOWN_ISSUES = CONFORMANCE_DIR / "sanitizer_known_issues.json"
 MAX_DIFF_LINES = 60
 
 # Files under corpus/ with these suffixes are cases. Legacy picks zstd by a ".zst" in the name.
@@ -47,6 +48,12 @@ def pytest_addoption(parser):
     )
     group.addoption(
         "--case-timeout", type=float, default=10.0, help="seconds before a case counts as hung (default: 10)"
+    )
+    group.addoption(
+        "--sanitizer-mode",
+        action="store_true",
+        help="the tool is a sanitizer build (PCAPNGPP_BUILD_SANITIZERS): cases in sanitizer_known_issues.json are "
+        "expected to fail, and --regen-golden is refused",
     )
     group.addoption(
         "--generated-dir",
@@ -269,7 +276,38 @@ def script_timestamps(script_path):
 
 @pytest.fixture(scope="session")
 def regen_golden(request):
-    return request.config.getoption("--regen-golden")
+    regen = request.config.getoption("--regen-golden")
+    if regen and request.config.getoption("--sanitizer-mode"):
+        pytest.exit("--regen-golden records the Release build's behavior; it can't run with --sanitizer-mode", 2)
+    return regen
+
+
+def sanitizer_known_issues():
+    """{test ID: reason} for cases where legacy has a known memory or UB bug that a sanitizer build reports."""
+    return {entry["test"]: entry["reason"] for entry in json.loads(SANITIZER_KNOWN_ISSUES.read_text())}
+
+
+def _known_issue_key(item):
+    """A test's ID as sanitizer_known_issues.json writes it: relative to tests/, such as
+    test_read.py::test_read[generated/epb/jumbo.pcapng/default]."""
+    return item.nodeid.split("tests/", 1)[-1]
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_collection_modifyitems(config, items):
+    """With --sanitizer-mode, a case listed in sanitizer_known_issues.json is a strict expected failure: its golden
+    comes from Release, where legacy reads through, while the sanitizer aborts. Any other report fails the case.
+    Runs before -k and -m deselect tests, so the stale-entry check sees every test."""
+    if not config.getoption("--sanitizer-mode"):
+        return
+    known = sanitizer_known_issues()
+    unknown = sorted(set(known) - {_known_issue_key(item) for item in items})
+    if unknown:
+        raise pytest.UsageError("sanitizer_known_issues.json lists tests that don't exist: " + ", ".join(unknown))
+    for item in items:
+        reason = known.get(_known_issue_key(item))
+        if reason:
+            item.add_marker(pytest.mark.xfail(strict=True, reason=f"known legacy bug under sanitizers: {reason}"))
 
 
 @pytest.fixture(scope="session")

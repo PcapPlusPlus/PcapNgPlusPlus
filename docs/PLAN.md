@@ -22,7 +22,7 @@ LightPcapNg's own `src/tests/` is out of scope too. `light_manipulate.c` is only
 
 - Every case matches the golden output, except cases listed in `divergences.yaml`.
 - Every line and branch of the legacy code reachable from the 11 functions is covered, or listed with the reason no input reaches it, such as null-argument checks the ext functions never trigger, allocation failures, or `sizeof` comparisons that are constant on a platform. About 83% of reachable branches can be covered at most, so a percentage target would be unreachable. Coverage, in CI and on Codecov, counts only the reachable code (`conformance/coverage/gcovr.cfg`).
-- Zero leaks and zero sanitizer reports on the full corpus, for both implementations.
+- Zero ASan, LSan and UBSan reports on the full corpus for the new implementation. Legacy's own memory bugs are triaged into `divergences.yaml` instead, and any of them that a sanitizer build reports is listed in `conformance/sanitizer_known_issues.json`.
 - New code's peak heap is at most 110% of legacy's, per case; allocations per packet in steady state are at most legacy's.
 - New code's throughput is at least 95% of legacy's on every benchmark.
 - Differential fuzzing runs 24 hours with no unexplained mismatch.
@@ -151,6 +151,7 @@ conformance/
 │   ├── write/              # <case ID>.json
 │   └── append/             # <corpus case ID>/<script>.json
 ├── divergences.yaml        # (planned) intentional old != new, each with an issue link
+├── sanitizer_known_issues.json  # legacy bugs a sanitizer build reports, expected to fail with --sanitizer-mode
 ├── tool/                   # pcapng-conformance-tool (C++14)
 │   ├── Backend.h/.cpp      # result and script types, the Backend interface
 │   ├── LegacyBackend.cpp   # the 11 ext functions, called the way PcapPlusPlus calls them
@@ -218,8 +219,7 @@ The format is specified in `conformance/README.md`. Its main properties:
   - existing: `test_read`, `test_write`, `test_append`, each with a stale-golden check; `test_metamorphic`; and `test_generator` (determinism, python-pcapng cross-check, exact bytes);
   - planned: `test_differential` (skipped when legacy isn't built).
 - Options:
-  - existing: `--tool-path`, `--backend`, `--regen-golden`, `--case-timeout` (default 10 seconds, 3 when the golden is a hang), `--generated-dir`;
-  - planned: `--sanitizer-mode`.
+  - `--tool-path`, `--backend`, `--regen-golden`, `--case-timeout` (default 10 seconds, 3 when the golden is a hang), `--generated-dir`, `--sanitizer-mode`.
 - Platform rules:
   - cases that need zstd are skipped on builds without it;
   - where `tv_sec` is 32-bit, cases whose timestamps can't be represented are strict expected failures.
@@ -230,7 +230,8 @@ Memory and speed are compared against legacy baselines recorded on the same mach
 
 ### Memory
 
-- **Leaks and memory errors:** ASan, LSan and UBSan build of the tool, full corpus, both backends. Any sanitizer report fails the run.
+- **Corpus hygiene (legacy, ASan and UBSan):** a golden is only valid if legacy's result doesn't depend on undefined behavior. A sanitizer build of the tool runs the full suite with `--sanitizer-mode`, and a report aborts the tool, so the case no longer matches its golden. The exceptions are known legacy bugs, listed in `sanitizer_known_issues.json` as strict expected failures. Leak detection is off for legacy: leaks don't change a dump, and legacy's are triaged once into `divergences.yaml`.
+- **Leaks and memory errors (new backend, ASan, LSan and UBSan):** full corpus; any sanitizer report fails the run.
 - **Allocation profile (Linux):** a small `LD_PRELOAD` shim counts `malloc`, `calloc`, `realloc` and `free` calls, peak live bytes, and bytes still outstanding at exit, and writes them as sidecar JSON. Legacy numbers are committed to `golden/memory/`.
 - **Gates:** per case, peak bytes ≤ 110% of legacy; allocations per packet in steady state ≤ legacy; outstanding bytes at exit = 0.
 - **Stack:** the many-options cases run under a reduced `ulimit -s`, because the legacy option parser recurses once per option.
@@ -265,7 +266,7 @@ A differential libFuzzer target finds the inputs nobody thought to generate, and
 The suite builds behind its own CMake options and runs on every PR, with coverage. Fuzzing and benchmarks will run nightly.
 
 - CMake options:
-  - existing: `PCAPNGPP_BUILD_CONFORMANCE` (the tool, on by default), `PCAPNGPP_BUILD_COVERAGE`, and legacy's `LIGHT_PCAPNG_ZSTD`;
+  - existing: `PCAPNGPP_BUILD_CONFORMANCE` (the tool, on by default), `PCAPNGPP_BUILD_COVERAGE`, `PCAPNGPP_BUILD_SANITIZERS`, and legacy's `LIGHT_PCAPNG_ZSTD`;
   - planned: options for benchmarks and the fuzz target.
 - The default build type is Release, as in PcapPlusPlus.
 - `legacy/` builds as its own target, `light_pcapng_legacy`, until it is deleted.
@@ -275,7 +276,8 @@ The suite builds behind its own CMake options and runs on every PR, with coverag
 | Every PR | Build, plus the pytest conformance suite | Linux (9 images, GCC and Intel icx), macOS, Visual Studio (Win32, x64, ARM64), MinGW, FreeBSD; Android and the macOS cross-compile build only | Running, legacy backend; the new backend in M4 |
 | Every PR | gcovr line and branch coverage of the legacy code reachable from the 11 ext functions, with and without zstd, uploaded to Codecov (must not drop) and as an HTML artifact | Linux | Running |
 | Every PR | `legacy/` matches PcapPlusPlus `master` (warns when a sync is needed) | Linux | Running |
-| Every PR | ASan, LSan and UBSan over the full corpus | Linux | Planned (M3) |
+| Every PR | ASan and UBSan over the full suite on legacy, as corpus hygiene | Linux | Running |
+| Every PR | ASan, LSan and UBSan over the full corpus on the new backend, as a gate | Linux | Planned (M4) |
 | Every PR | Allocation profile against baselines | Linux | Planned (M3) |
 | Every PR, during migration | Differential tests, legacy vs new | Linux | Planned (M4) |
 | Nightly | Differential fuzzing, 30 minutes | Linux | Planned (M4) |
@@ -310,7 +312,8 @@ Moved out of M2: every spec block type and option code in every variant, and the
 - [ ] Second coverage upload from a build without zstd, for the `light_compression.c` fallbacks
 - [ ] Every reachable line and branch covered or listed with a reason (now 95.6% of lines and 75.1% of branches; the remaining gap is listed under Axis 2)
 - [x] Inputs where legacy crashes or hangs are recorded as `crash` and `hang` goldens
-- [ ] ASan, LSan and UBSan job over the full corpus
+- [x] ASan and UBSan job on legacy, as corpus hygiene (`PCAPNGPP_BUILD_SANITIZERS`, `--sanitizer-mode`)
+- [ ] One-time triage of legacy's ASan, UBSan and LSan reports into `divergences.yaml`
 - [ ] Memory shim and legacy baselines committed
 - [ ] Benchmarks and legacy baseline numbers
 - [ ] Known legacy bugs triaged into `divergences.yaml`
@@ -318,6 +321,7 @@ Moved out of M2: every spec block type and option code in every variant, and the
 ### M4: New implementation
 
 - [ ] `NewBackend` wired into the tool
+- [ ] ASan, LSan and UBSan as a hard gate on the new backend
 - [ ] Differential fuzz target running nightly, seeded with the corpus plus Wireshark, libpcap and pcapng-test-generator files (licenses checked)
 - [ ] All goldens and divergences pass, memory and performance gates pass
 - [ ] Coverage of new code reviewed for untested branches
@@ -383,3 +387,4 @@ Moved out of M2: every spec block type and option code in every variant, and the
 | 2026-11-28 | The metamorphic test adds every uninterpreted option code, before and after the interpreted ones, and needs no goldens | It checks the one behavior that matters for ignored options, that they change nothing, without a golden per code and variant |
 | 2026-11-28 | Cases that make legacy allocate a block body of 1 GB or more are excluded, using a model of legacy's record framing that a generator test applies to every case | Whether the allocation succeeds differs between platforms (32-bit MSVC aborts), so a golden can only hold on some of them; CI found two such bit flips |
 | 2026-11-28 | Coverage excludes the legacy code the 11 ext functions can't reach: 3 whole files, and 28 functions in the others, with gcovr's `exclude` and `exclude-function`. This replaces the earlier decision to count all of LightPcapNg. | A third of LightPcapNg can't be reached through the API PcapPlusPlus uses, so the full total topped out near 60% and said little about the suite. The list comes from a static reachability analysis, and a test keeps it in sync with the sources, so reachable code is never excluded. |
+| 2026-11-28 | Legacy runs under ASan and UBSan as corpus hygiene, failing only on reports outside `sanitizer_known_issues.json`; no LSan for legacy. Zero reports from all three sanitizers is a gate for the new backend only. | Legacy has known memory bugs and won't be fixed, so "zero reports" can't hold for it; what matters for legacy is that no golden depends on undefined behavior. Leaks don't change a dump. |
