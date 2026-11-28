@@ -51,14 +51,14 @@ def test_append(case_id, path, script_name, script, tool, backend, regen_golden,
     target = tmp_path / path.name
     shutil.copyfile(path, target)
     actual, crash = tool.append(backend, script, target, case_timeout(golden, regen_golden))
-    compare_with_golden(golden, actual, crash, regen_golden)
+    compare_with_golden(golden, actual, crash, regen_golden, request, backend)
 
 
-def test_append_to_missing_file(tool, backend, regen_golden, tmp_path):
+def test_append_to_missing_file(tool, backend, regen_golden, tmp_path, request):
     """light_pcapng_open_append() on a file that doesn't exist."""
     script = dict(append_scripts())[MISSING_FILE_SCRIPT]
     actual, crash = tool.append(backend, script, tmp_path / "missing.pcapng")
-    compare_with_golden(MISSING_FILE_GOLDEN, actual, crash, regen_golden)
+    compare_with_golden(MISSING_FILE_GOLDEN, actual, crash, regen_golden, request, backend)
 
 
 def test_no_stale_append_goldens(regen_golden):

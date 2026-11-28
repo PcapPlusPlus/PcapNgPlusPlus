@@ -32,7 +32,7 @@ def test_write(case_id, script, tool, backend, regen_golden, request, tmp_path):
     golden = golden_path(case_id)
     expect_failure_if_timestamps_overflow(request, tool, golden, regen_golden, script_timestamps(script))
     actual, crash = tool.write(backend, script, tmp_path, case_timeout(golden, regen_golden))
-    compare_with_golden(golden, actual, crash, regen_golden)
+    compare_with_golden(golden, actual, crash, regen_golden, request, backend)
 
 
 def test_no_stale_write_goldens(regen_golden):

@@ -2,6 +2,7 @@
 
 import difflib
 import json
+import re
 import pathlib
 import shutil
 import subprocess
@@ -9,6 +10,7 @@ import sys
 import tempfile
 
 import pytest
+import yaml
 
 CONFORMANCE_DIR = pathlib.Path(__file__).resolve().parent.parent
 
@@ -20,6 +22,8 @@ WRITE_CASES_DIR = CONFORMANCE_DIR / "cases" / "write"
 APPEND_CASES_DIR = CONFORMANCE_DIR / "cases" / "append"
 GOLDEN_DIR = CONFORMANCE_DIR / "golden"
 SANITIZER_KNOWN_ISSUES = CONFORMANCE_DIR / "sanitizer_known_issues.json"
+DIVERGENCES_FILE = CONFORMANCE_DIR / "divergences.yaml"
+DIVERGENCES_DIR = CONFORMANCE_DIR / "divergences"
 MAX_DIFF_LINES = 60
 
 # Files under corpus/ with these suffixes are cases. Legacy picks zstd by a ".zst" in the name.
@@ -202,8 +206,46 @@ def describe_mismatch(expected, actual):
     return "\n".join(diff)
 
 
-def compare_with_golden(golden, actual, crash, regen_golden):
-    """Fails the test if `actual` differs from the golden file, or writes it there with --regen-golden."""
+def load_divergences():
+    return yaml.safe_load(DIVERGENCES_FILE.read_text()) or []
+
+
+def case_pattern_matches(test_key, pattern):
+    """Whether a divergences.yaml case pattern matches a test ID. Only * is a wildcard: test IDs contain [ and ], which
+    fnmatch would read as character classes."""
+    return re.fullmatch(".*".join(re.escape(part) for part in pattern.split("*")), test_key) is not None
+
+
+def divergence_for(test_key, divergences=None):
+    """The divergences.yaml entry covering a test (its ID relative to tests/), or None."""
+    for entry in load_divergences() if divergences is None else divergences:
+        if any(case_pattern_matches(test_key, pattern) for pattern in entry["cases"]):
+            return entry
+    return None
+
+
+def test_key(request):
+    """A test's ID relative to tests/, as divergences.yaml and sanitizer_known_issues.json write it."""
+    return request.node.nodeid.split("tests/", 1)[-1]
+
+
+def compare_with_golden(golden, actual, crash, regen_golden, request=None, backend="legacy"):
+    """Fails the test if `actual` differs from the golden file, or writes it there with --regen-golden.
+
+    For a backend other than legacy, a test that a `fix` entry in divergences.yaml covers is compared with the
+    entry's expected dump instead, since the golden records the legacy bug."""
+    if request is not None and backend != "legacy":
+        entry = divergence_for(test_key(request))
+        if entry and entry["decision"] == "fix":
+            key = test_key(request)
+            expected_file = (entry.get("expected_dumps") or {}).get(key)
+            if not expected_file:
+                pytest.fail(
+                    f"divergence {entry['id']} ({entry['issue']}) covers this test but has no expected dump for it "
+                    f"yet. Expected behavior: {entry['expected']}",
+                    pytrace=False,
+                )
+            golden = DIVERGENCES_DIR / expected_file
     if regen_golden:
         golden.parent.mkdir(parents=True, exist_ok=True)
         golden.write_bytes(actual)

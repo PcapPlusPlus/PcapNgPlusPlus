@@ -73,7 +73,16 @@ How the result is judged:
 | `--generated-dir=<dir>` | Write the generated cases here and keep them, instead of in a temporary directory, to inspect them |
 | `--sanitizer-mode` | The tool is a sanitizer build (`PCAPNGPP_BUILD_SANITIZERS=ON`): cases listed in `sanitizer_known_issues.json` are strict expected failures, and `--regen-golden` is refused |
 
-A golden records whatever legacy does, bugs included. For example, `pcapng-example.pcapng.zst` in `all_interfaces` mode has 0 packets, because of the rewind bug in `docs/PLAN.md`. A deliberate fix in the new code will go in `divergences.yaml`; the golden is never edited to match the fix.
+A golden records whatever legacy does, bugs included. For example, `pcapng-example.pcapng.zst` in `all_interfaces` mode has 0 packets, because of the rewind bug in `docs/PLAN.md`. The golden is never edited to match a fix.
+
+Deliberate fixes are in `divergences.yaml`. Each entry has:
+
+- the legacy bug and its GitHub issue;
+- the decision: `fix`, or `keep` with the reason;
+- the expected behavior;
+- the tests whose goldens show the bug, as patterns where `*` matches anything.
+
+For a backend other than legacy, a test a `fix` entry covers is compared with the entry's expected dump in `divergences/` instead of the golden. Until that dump is recorded in M4, the test fails and shows the expected behavior. `test_divergences.py` checks that every entry is complete, has an issue, matches existing tests, and doesn't share a test with another entry.
 
 ## pcapng-conformance-tool
 

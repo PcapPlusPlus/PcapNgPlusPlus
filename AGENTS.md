@@ -24,7 +24,7 @@ These protect the suite's ability to detect regressions. Don't break them, even 
 
 - **Never edit `legacy/` by hand.** To pick up a PcapPlusPlus fix, run the sync script against a PcapPlusPlus commit. It updates `legacy/UPSTREAM_COMMIT` and regenerates goldens.
 - **Never edit files in `conformance/golden/` by hand.** Regenerate them from the legacy backend with `--regen-golden`, and review the diff.
-- **Any intentional behavior change needs an entry in `conformance/divergences.yaml`**: case ID, GitHub issue, reason, expected dump. Don't change a golden to make the new code pass.
+- **Any intentional behavior change needs an entry in `conformance/divergences.yaml`**: a GitHub issue, the decision, the legacy and expected behavior, the tests it covers, and (from M4) the new code's expected dump for each. The format is at the top of the file, and `tests/test_divergences.py` checks it. Don't change a golden to make the new code pass.
 - **The generator must be deterministic.** No timestamps, randomness without a fixed seed, or file-system ordering in its output. Golden files depend on it.
 - **Generated `.pcapng` files are not committed.** Only real-world files (license checked) and minimized regressions go in `conformance/corpus/`.
 - **Legacy and new code must be able to link into one binary.** Legacy keeps its `light_*` C symbols; new code lives in the `pcpp` namespace.
