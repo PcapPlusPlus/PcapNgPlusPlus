@@ -23,8 +23,9 @@ LightPcapNg's own `src/tests/` is out of scope too. `light_manipulate.c` is only
 - Every case matches the golden output, except cases listed in `divergences.yaml`.
 - Every line and branch of the legacy code reachable from the 11 functions is covered, or listed with the reason no input reaches it, such as null-argument checks the ext functions never trigger, allocation failures, or `sizeof` comparisons that are constant on a platform. About 83% of reachable branches can be covered at most, so a percentage target would be unreachable. Coverage, in CI and on Codecov, counts only the reachable code (`conformance/coverage/gcovr.cfg`).
 - Zero ASan, LSan and UBSan reports on the full corpus for the new implementation. Legacy's own memory bugs are triaged into `divergences.yaml` instead, and any of them that a sanitizer build reports is listed in `conformance/sanitizer_known_issues.json`.
-- New code's peak heap is at most 110% of legacy's, per case; allocations per packet in steady state are at most legacy's.
-- New code's throughput is at least 95% of legacy's on every benchmark.
+- On each of the 8 benchmark platforms, the new code's peak memory is at most legacy's × 1.10 + 1 MB on every benchmark, and doesn't grow with input size.
+- On each of the 8 benchmark platforms, the new code's throughput is at least 95% of legacy's on every benchmark.
+- These tolerances are starting values, to be revisited per platform once legacy-against-legacy runs show each runner's noise.
 - Differential fuzzing runs 24 hours with no unexplained mismatch.
 
 ## Coverage strategy
@@ -164,9 +165,8 @@ conformance/
 │   └── main.cpp            # read, write, append, info
 ├── third_party/nlohmann/   # json.hpp 3.11.3, vendored
 ├── coverage/               # reachability.py (static analysis) -> gcovr.cfg exclusions; check_report.py
-├── memshim/                # (planned) LD_PRELOAD malloc counter (Linux)
 └── tests/                  # pytest: test_read, test_write, test_append, test_metamorphic, test_generator
-bench/                      # (planned) Google Benchmark, both backends
+bench/                      # (planned) Google Benchmark, both backends: speed and peak memory, 8 platforms
 fuzz/                       # (planned) FuzzPcapNgDiff.cpp
 scripts/sync-legacy.sh      # copy legacy from a PcapPlusPlus commit, then regen goldens
 codecov.yml                 # coverage must not drop
@@ -228,31 +228,41 @@ The format is specified in `conformance/README.md`. Its main properties:
 
 ## Memory and performance
 
-Memory and speed are compared against legacy baselines recorded on the same machine. Leaks are a hard zero; size and speed have tolerances.
+Memory and speed are compared with legacy in the same run, on the same machine, per platform. Leaks are a hard zero; peak memory and speed have tolerances.
 
 ### Memory
 
 - **Corpus hygiene (legacy, ASan and UBSan):** a golden is only valid if legacy's result doesn't depend on undefined behavior. A sanitizer build of the tool runs the full suite with `--sanitizer-mode`, and a report aborts the tool, so the case no longer matches its golden. The exceptions are known legacy bugs, listed in `sanitizer_known_issues.json` as strict expected failures. Leak detection is off for legacy: leaks don't change a dump, and legacy's are triaged once into `divergences.yaml`.
 - **Leaks and memory errors (new backend, ASan, LSan and UBSan):** full corpus; any sanitizer report fails the run.
-- **Allocation profile (Linux):** a small `LD_PRELOAD` shim counts `malloc`, `calloc`, `realloc` and `free` calls, peak live bytes, and bytes still outstanding at exit, and writes them as sidecar JSON. Legacy numbers are committed to `golden/memory/`.
-- **Gates:** per case, peak bytes ≤ 110% of legacy; allocations per packet in steady state ≤ legacy; outstanding bytes at exit = 0.
+- **Peak memory (the 8 benchmark platforms):** each benchmark runs in its own process, which reports the OS's peak resident memory at exit: `getrusage()`'s `ru_maxrss` on Linux, macOS and FreeBSD (KB on Linux and FreeBSD, bytes on macOS), and `GetProcessMemoryInfo()`'s `PeakWorkingSetSize` on Windows. It's measured in a separate run from timing. There's no allocation counting: a peak catches the regressions that matter (memory that grows with the file, buffering a whole file), works on every platform, and includes zstd's own buffers.
+- **Gates, per platform and benchmark:**
+  - the new code's peak ≤ legacy's peak × 1.10 + 1 MB. Both backends run from the same binary, so the fixed process overhead is the same; the 1 MB absorbs page rounding and allocator chunking;
+  - no growth with input size: the peak on the large input stays within the same margin of the small input's.
 - **Stack:** the many-options cases run under a reduced `ulimit -s`, because the legacy option parser recurses once per option.
 
 ### Performance
 
-The benchmarks in `bench/` use Google Benchmark (pulled in with `FetchContent` only when the option is on) and link both backends through `Backend`.
+The benchmarks in `bench/` use Google Benchmark (pulled in with `FetchContent` only when the option is on). Each backend gets a thin benchmark path: open, iterate the packets touching only their lengths and data, close; and the same for write and append. The conformance dump isn't used, since building it would dominate the timing.
 
 | Benchmark | Input |
 | --- | --- |
-| Read, small packets | 1 GB, 64-byte packets |
-| Read, jumbo packets | 1 GB, 9000-byte packets |
+| Read, small packets | 100–200 MB, 64-byte packets |
+| Read, jumbo packets | 100–200 MB, 9000-byte packets |
 | Write, small and jumbo | Same as above |
 | zstd read and write | Same as above, compression levels 1, 5, 10 |
-| Append | 100 MB onto 1 GB |
+| Append | Onto the read input |
 | Open, many interfaces | Interface count at `MAX_SUPPORTED_INTERFACE_BLOCKS` |
 | Option-dense read | 20 options per EPB |
 
-Inputs are generated at build time, never committed. The gate is the new/legacy time ratio measured in the same run, not an absolute time. Runs are nightly or on demand.
+Each read benchmark also runs on a small input, for the memory growth check. Inputs are generated at run time, never committed; they're smaller than a full capture so 8 platforms can run them in a reasonable time.
+
+**Platforms (8):** Linux x64 and arm64, macOS arm64 and x64, Visual Studio x64, Win32 and ARM64, MinGW64, and FreeBSD. One job per OS and architecture covers the platform differences that matter; Android is cross-compiled only.
+
+**Gate:** the new/legacy time ratio measured in the same run, per platform, as the median of several repetitions: new throughput ≥ 95% of legacy's. Absolute times aren't committed: GitHub's shared runners vary too much between runs for them to mean anything.
+
+**Noise calibration:** before the gates matter, legacy runs against legacy (two identical backends) on each platform, on several days. The spread of that ratio is pure runner noise, so it shows whether 95% and 1 MB are reasonable for each platform, and the tolerances are adjusted per platform from it.
+
+**When:** the harness and the noise runs come first (M3), but the benchmarks don't run on every PR. They run on demand, and nightly once the new implementation is nearing completion (M4), when the gates start to matter.
 
 ## Fuzzing
 
@@ -280,10 +290,9 @@ The suite builds behind its own CMake options and runs on every PR, with coverag
 | Every PR | `legacy/` matches PcapPlusPlus `master` (warns when a sync is needed) | Linux | Running |
 | Every PR | ASan and UBSan over the full suite on legacy, as corpus hygiene | Linux | Running |
 | Every PR | ASan, LSan and UBSan over the full corpus on the new backend, as a gate | Linux | Planned (M4) |
-| Every PR | Allocation profile against baselines | Linux | Planned (M3) |
 | Every PR, during migration | Differential tests, legacy vs new | Linux | Planned (M4) |
 | Nightly | Differential fuzzing, 30 minutes | Linux | Planned (M4) |
-| Nightly | Benchmarks, ratio gate | Linux | Planned (M3) |
+| On demand; nightly from late M4 | Benchmarks: speed ratio and peak memory against legacy | The 8 benchmark platforms | Planned (harness and noise runs in M3) |
 
 ## Milestones
 
@@ -316,8 +325,8 @@ Moved out of M2: every spec block type and option code in every variant, and the
 - [x] Inputs where legacy crashes or hangs are recorded as `crash` and `hang` goldens
 - [x] ASan and UBSan job on legacy, as corpus hygiene (`PCAPNGPP_BUILD_SANITIZERS`, `--sanitizer-mode`)
 - [x] One-time triage of legacy's sanitizer reports: ASan and UBSan report nothing beyond the triaged `memcpy(dst, NULL, 0)` pattern, which has no visible behavior. Leaks don't change a dump, so they aren't divergences; the M4 LSan gate covers them.
-- [ ] Memory shim and legacy baselines committed
-- [ ] Benchmarks and legacy baseline numbers
+- [ ] Benchmark harness (speed and peak memory) building and running on the 8 platforms
+- [ ] Legacy-against-legacy noise runs on each platform, and per-platform tolerances set from them
 - [x] Known legacy bugs triaged into `divergences.yaml`: 10 to fix, 1 to keep (the 32-bit `tv_sec` limit of the C API), each with an issue (#12 to #22)
 
 ### M4: New implementation
@@ -340,7 +349,7 @@ Moved out of M2: every spec block type and option code in every variant, and the
 - [ ] Must the new writer produce byte-identical files, or is "both readers decode each other's output identically" enough?
 - [ ] Should the new code interpret more options (`if_tsoffset`, `epb_flags`), or keep the legacy subset for now?
 - [ ] Does the C ext API stay as a compatibility shim, or does PcapPlusPlus move straight to a C++ interface?
-- [ ] Memory and performance tolerances: are 110% peak heap and 95% throughput the right numbers?
+- [ ] Memory and performance tolerances: are legacy × 1.10 + 1 MB peak memory and 95% throughput right on every platform? Starting values; the noise runs will tell.
 - [ ] Are the external corpora's licenses compatible with committing their files? (PcapPlusPlus's are: Unlicense.)
 - [ ] Should write scripts be able to put interfaces in the file info passed to `light_pcapng_open_write()`? The ext API allows it, and it covers the loop that writes those IDBs, but PcapPlusPlus never does it.
 - [ ] Final home of the new implementation: its own library, or inside PcapPlusPlus?
@@ -392,3 +401,7 @@ Moved out of M2: every spec block type and option code in every variant, and the
 | 2026-11-28 | Each SHB starts a new interface list, as the spec says, a divergence (#17) | Decided in the divergence triage; see `conformance/divergences.yaml` |
 | 2026-11-28 | The new code fixes 10 of the 11 legacy bugs found so far; it keeps the 32-bit `tv_sec` limit, which the C API's `struct timespec` imposes (#12 to #22) | Decided in the divergence triage; see `conformance/divergences.yaml` |
 | 2026-11-28 | Divergence entries list the tests they cover as patterns, and expected dumps are recorded in M4 | The expected behavior is decided now and tracked in an issue; its dump can only come from the new code |
+| 2026-11-28 | Memory is measured as the OS's peak resident memory per benchmark process, not by counting allocations; no `LD_PRELOAD` shim and no average | A peak works on every platform without changing the build, includes zstd's buffers, and catches the regressions that matter; allocation counting and averages would add precision the gates don't need |
+| 2026-11-28 | Benchmarks run on 8 platforms (Linux x64 and arm64, macOS arm64 and x64, Visual Studio x64, Win32 and ARM64, MinGW64, FreeBSD), each gated on its own new/legacy ratio | A slowdown or memory increase on one platform must not hide behind good numbers on the others |
+| 2026-11-28 | Starting tolerances: peak memory ≤ legacy × 1.10 + 1 MB, throughput ≥ 95% of legacy, both per platform; revisited from legacy-against-legacy noise runs | Shared runners are noisy, by different amounts per platform; measured noise, not a guess, should set the final numbers |
+| 2026-11-28 | Benchmarks run on demand, and nightly from late M4; not on every PR | They only gate the new implementation, so there's nothing to compare until it's nearly complete |
