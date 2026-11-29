@@ -154,13 +154,15 @@
 
 - id: timestamps-32-bit-tv-sec
   issue: https://github.com/PcapPlusPlus/PcapNgPlusPlus/issues/22
-  decision: keep
+  decision: fix
   summary: With a 32-bit tv_sec, timestamps after January 2038 wrap, and negative ones are written as 2106
   legacy: >-
     The ext API returns and takes timestamps as struct timespec. Where tv_sec is 32 bits (32-bit MinGW), later
     timestamps can't be represented, and the writer masks tv_sec to 32 unsigned bits.
   expected: >-
-    The same as legacy while PcapPlusPlus uses the C API: struct timespec can't hold these values. A C++ interface
-    with 64-bit seconds would fix it (an open question in docs/PLAN.md).
-  # Handled by the 32-bit expected-failure rule in tests/conftest.py; the goldens hold the correct 64-bit values.
+    Timestamps use 64-bit seconds on every platform, so they're correct on 32-bit platforms too: what the goldens,
+    recorded on 64-bit, already show. (This was a keep while the C API's struct timespec was the interface; the new
+    code is a C++ API.)
+  # No case needs an expected dump: the goldens already hold the correct values. The 32-bit expected-failure rule in
+  # tests/conftest.py applies to legacy only, so the new backend must match them on 32-bit platforms too.
   cases: []

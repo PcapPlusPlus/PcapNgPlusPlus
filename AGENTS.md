@@ -4,7 +4,7 @@ This file is for AI coding agents (Claude Code, Codex, Copilot, etc.) and human 
 
 ## What this repo is
 
-PcapNgPlusPlus is a C++14 rewrite of LightPcapNg, the C pcapng library that PcapPlusPlus uses today. The goal is a drop-in replacement with the same behavior, no leaks, and no memory or performance regressions.
+PcapNgPlusPlus is a C++14 rewrite of LightPcapNg, the C pcapng library that PcapPlusPlus uses today. The goal is a replacement with a modern C++14 API (no C interface) and the same behavior as LightPcapNg, except deliberate fixes, with no leaks and no memory or performance regressions. Phase 1 is feature parity with LightPcapNg; extensions come in phase 2.
 
 The repo holds three things:
 

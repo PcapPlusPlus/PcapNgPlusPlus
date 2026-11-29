@@ -8,6 +8,10 @@ Build a conformance suite, before writing any new code, that proves a C++14 rewr
 
 **The contract.** PcapPlusPlus uses 11 functions from `light_pcapng_ext.h`: `light_pcapng_open_read`, `light_pcapng_open_write`, `light_pcapng_open_append`, `light_create_default_file_info`, `light_create_file_info`, `light_free_file_info`, `light_pcang_get_file_info`, `light_get_next_packet`, `light_write_packet`, `light_pcapng_flush`, `light_pcapng_close`. Everything is tested through this boundary.
 
+**The new code.** A modern C++14 API in the `pcpp` namespace, with no C interface: PcapPlusPlus moves to the C++ API. It's held to the behavior of the 11 functions above, as the conformance suite records it. The suite drives it through the tool's `Backend` interface, as it drives legacy, so the tests don't change.
+
+**Two phases.** Phase 1 (M4 and M5) is feature parity with LightPcapNg: the same behavior, except the deliberate fixes in `divergences.yaml`, and byte-identical written files where possible, with any necessary difference recorded as a divergence. Phase 2 (M6) goes beyond LightPcapNg, for example interpreting more options.
+
 **The input space is the whole pcapng format.** Reading or appending a file runs the generic block and option parser in `light_pcapng.c` on whatever the file contains. Coverage is therefore defined by pcapng content, not by the API.
 
 **Out of scope.** Code that the 11 functions can't reach is neither tested nor ported. A static call-graph check found 38 such functions (422 of 1257 lines):
@@ -276,7 +280,23 @@ Each read benchmark also runs on a small input, for the memory growth check. Inp
 | MinGW64 | 99.2% / 101.3% | 0 of 11 | 0.05 MB | 0.08 MB |
 | FreeBSD | 98.4% / 101.3% | 0 of 11 | 0.01 MB | 4.75 MB |
 
-From this one run:
+**Second noise run** ([run 46207384337](https://github.com/PcapPlusPlus/PcapNgPlusPlus/actions/runs/46207384337), same settings), throughput worst / best and benchmarks below 95%:
+
+| Platform | Run 2 throughput | Below 95% |
+| --- | --- | --- |
+| Linux x64 | 99.2% / 102.1% | 0 of 11 |
+| Linux arm64 | 96.6% / 101.2% | 0 of 11 |
+| macOS arm64 | 88.4% / 111.7% | 2 of 11 |
+| macOS x64 | 81.3% / 106.2% | 2 of 11 |
+| Visual Studio x64 | 96.9% / 100.4% | 0 of 11 |
+| Visual Studio Win32 | 92.7% / 141.3% | 1 of 7 |
+| Visual Studio ARM64 | 98.7% / 100.8% | 0 of 7 |
+| MinGW64 | 98.1% / 121.6% | 0 of 11 |
+| FreeBSD | 94.4% / 102.2% | 1 of 11 |
+
+Memory differences stayed within the slack everywhere, except FreeBSD's `read_zstd`, whose growth varied by more than 1 MB between the two identical backends. So FreeBSD's allocator is noisy between runs too, and its memory slack may need loosening.
+
+From the first run:
 
 - **Speed:** 95% fits Linux, MinGW, FreeBSD and Visual Studio x64, which stay within about ±3%. macOS arm64 and Visual Studio Win32 and ARM64 vary by 15–20% or more, so they'll need looser limits. More runs on other days will tell how much.
 - **Memory:** identical backends differ by at most 0.12 MB, well within the 1 MB slack.
@@ -342,38 +362,40 @@ Moved out of M2: every spec block type and option code in every variant, and the
 ### M3: Measure the baseline
 
 - [x] Coverage job: gcovr over the reachable legacy code, uploaded to Codecov on every PR
-- [ ] Second coverage upload from a build without zstd, for the `light_compression.c` fallbacks
-- [ ] Every reachable line and branch covered or listed with a reason (now 95.6% of lines and 75.1% of branches; the remaining gap is listed under Axis 2)
+- [x] Second coverage upload from a build without zstd, for the `light_compression.c` fallbacks
+- [x] Every reachable line and branch covered or listed with a reason: 95.6% of lines and 75.1% of branches; the remaining gap, listed under Axis 2, is accepted
 - [x] Inputs where legacy crashes or hangs are recorded as `crash` and `hang` goldens
 - [x] ASan and UBSan job on legacy, as corpus hygiene (`PCAPNGPP_BUILD_SANITIZERS`, `--sanitizer-mode`)
 - [x] One-time triage of legacy's sanitizer reports: ASan and UBSan report nothing beyond the triaged `memcpy(dst, NULL, 0)` pattern, which has no visible behavior. Leaks don't change a dump, so they aren't divergences; the M4 LSan gate covers them.
 - [x] Benchmark harness (speed and peak memory) building and running on the 9 platforms (`bench/`, the `Benchmarks` workflow)
-- [ ] Legacy-against-legacy noise runs on each platform, and per-platform tolerances set from them
-- [x] Known legacy bugs triaged into `divergences.yaml`: 10 to fix, 1 to keep (the 32-bit `tv_sec` limit of the C API), each with an issue (#12 to #22)
+- [ ] Legacy-against-legacy noise runs on each platform, and per-platform tolerances set from them (continuing during M4; doesn't block it)
+- [x] Known legacy bugs triaged into `divergences.yaml`: all 11 to fix, each with an issue (#12 to #22). #22, the 32-bit `tv_sec` limit, was first a `keep`; it became a fix when the new code dropped the C API.
 
-### M4: New implementation
+### M4: New implementation (phase 1)
 
+- [ ] The C++14 API in `include/` and `src/` (`pcpp` namespace), covering what the 11 ext functions do: read, write, append, file info
 - [ ] `NewBackend` wired into the tool
 - [ ] ASan, LSan and UBSan as a hard gate on the new backend
 - [ ] Differential fuzz target running nightly, seeded with the corpus plus Wireshark, libpcap and pcapng-test-generator files (licenses checked)
 - [ ] All goldens and divergences pass, memory and performance gates pass
 - [ ] Coverage of new code reviewed for untested branches
 
-### M5: Switch over
+### M5: Switch over (phase 1)
 
 - [ ] Decide: standalone library or merged into PcapPlusPlus
 - [ ] PcapPlusPlus defaults to the new code; legacy still selectable for one release
 - [ ] 24 hours of differential fuzzing with no unexplained mismatch
 - [ ] Delete legacy; drop the differential jobs; move the single-backend fuzzer to OSS-Fuzz
 
+### M6: Beyond LightPcapNg (phase 2)
+
+- [ ] Interpret more options (for example `if_tsoffset`, `epb_flags`), each a divergence from legacy's behavior
+- [ ] Other features PcapPlusPlus needs that LightPcapNg doesn't have
+
 ## Open questions
 
-- [ ] Must the new writer produce byte-identical files, or is "both readers decode each other's output identically" enough?
-- [ ] Should the new code interpret more options (`if_tsoffset`, `epb_flags`), or keep the legacy subset for now?
-- [ ] Does the C ext API stay as a compatibility shim, or does PcapPlusPlus move straight to a C++ interface?
 - [ ] Memory and performance tolerances: are legacy × 1.10 + 1 MB peak memory and 95% throughput right on every platform? Starting values; the noise runs will tell.
 - [ ] Are the external corpora's licenses compatible with committing their files? (PcapPlusPlus's are: Unlicense.)
-- [ ] Should write scripts be able to put interfaces in the file info passed to `light_pcapng_open_write()`? The ext API allows it, and it covers the loop that writes those IDBs, but PcapPlusPlus never does it.
 - [ ] Final home of the new implementation: its own library, or inside PcapPlusPlus?
 
 ## Decision log
@@ -431,3 +453,9 @@ Moved out of M2: every spec block type and option code in every variant, and the
 | 2026-11-28 | Benchmark inputs default to 64 MB of packet data (4 MB for the small inputs); the option-dense input holds a quarter of that, and the level-10 zstd write a 32nd | Large enough for stable medians, small enough for 9 hosted runners; legacy maps level 10 to zstd's level 21, about 30 times slower |
 | 2026-11-28 | The `Benchmarks` workflow runs on demand and on PRs that change `bench/` | GitHub only dispatches workflows on the default branch, and a harness change should be checked on every platform before merging |
 | 2026-11-28 | The growth check compares the new code's growth with legacy's, instead of with an absolute limit | In the first noise run, legacy's own peak on FreeBSD rose 4.75 MB from the small to the large input (jemalloc holds freed memory), so an absolute check would fail legacy against itself |
+| 2026-11-28 | The new code is a modern C++14 API in `pcpp::`, with no C interface; PcapPlusPlus moves to it | A compatibility shim isn't needed; the C API is what limits timestamps to `struct timespec` |
+| 2026-11-28 | The new writer aims for byte-identical files; each necessary difference becomes a divergence entry | The write and append goldens already compare the output byte for byte, so differences show up case by case |
+| 2026-11-28 | Two phases: feature parity with LightPcapNg first (M4, M5), extensions after (M6) | The suite can hold the rewrite to legacy's behavior only while that behavior is the target |
+| 2026-11-28 | #22 (the 32-bit `tv_sec` limit) is a fix, not a keep, and the 32-bit expected-failure rule applies to legacy only | With no C API, the new code can use 64-bit seconds on every platform |
+| 2026-11-28 | Write scripts don't put interfaces in the file info; the 8 lines of `light_pcapng_open_write()` that would cover are an accepted coverage gap | PcapPlusPlus never does it, and the new C++ API has no C `file_info` to fill |
+| 2026-11-28 | The noise runs continue during M4 and don't block it | The tolerances only matter when the gates switch on, near the end of M4 |
