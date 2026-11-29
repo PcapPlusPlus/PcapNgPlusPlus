@@ -69,6 +69,9 @@ Blocks are dispatched in `parse_by_block_type()` (`light_pcapng.c:100`). It has 
 | `assert()` aborts on malformed input in Debug builds only; Release reads through | `light_read_record` | Goldens from Release; non-pcapng and truncated inputs | Covered: goldens come from Release; truncation and bit flips give the malformed inputs |
 | Timestamps after January 2038 wrap negative where `timespec::tv_sec` is 32-bit, such as 32-bit MinGW (found by CI) | `light_get_next_packet` | `pcapng-example.pcapng` (year 2061); expected failures on those platforms until the new code fixes it | Covered; recorded in the goldens ([#22](https://github.com/PcapPlusPlus/PcapNgPlusPlus/issues/22)) |
 | Where `tv_sec` is 32-bit, the writer masks it to 32 unsigned bits, so a negative timestamp is written as a date in 2106 instead of being rejected (found by CI) | `light_write_packet` | `write/timestamps/negative`, `write/timestamps/beyond_max_writable`; expected failures on those platforms | Covered; recorded in the goldens ([#22](https://github.com/PcapPlusPlus/PcapNgPlusPlus/issues/22)) |
+| A timestamp under one second is read as 0: legacy treats 0 seconds as invalid, although the spec counts from 1970-01-01 (found by comparing with the spec) | `light_get_next_packet` | `timestamps/boundaries_*` and some `tsresol_*` cases | Covered; recorded in the goldens ([#28](https://github.com/PcapPlusPlus/PcapNgPlusPlus/issues/28)) |
+| Reading zeroes every timestamp past 2554 (`UINT64_MAX / 10^9` seconds), the range of nanoseconds, at every resolution (found by comparing with the spec) | `light_get_next_packet` | `timestamps/boundaries_seconds`, `_micros`, `_binary_2_10`, `tsresol_128` | Covered; recorded in the goldens ([#29](https://github.com/PcapPlusPlus/PcapNgPlusPlus/issues/29)) |
+| `if_tsoffset` is ignored, so timestamps are off by the offset (found by comparing with the spec) | `light_get_next_packet` | `timestamps/tsoffset_*`, `idb/ignored_options` | Covered; recorded in the goldens ([#30](https://github.com/PcapPlusPlus/PcapNgPlusPlus/issues/30)) |
 | A 65535-byte option (packet or file comment) overflows the heap: the length is padded to a multiple of 4 in a `uint16_t`, which wraps to 0, then 65535 bytes are copied into a 0-byte allocation (found by write cases) | `light_create_option` | `write/comments/length_65535`, `write/fileinfo/comment_length_65535` (recorded as crashes) | Covered; recorded in the goldens ([#13](https://github.com/PcapPlusPlus/PcapNgPlusPlus/issues/13)) |
 | An uncompressed file whose name contains `.zst` hangs the reader: the zstd stream never ends (found by write cases) | `read_zstd_compressed` | `write/compression/level_0_zst_name`, `write/compression/level_negative` (recorded as hangs) | Covered; recorded in the goldens ([#14](https://github.com/PcapPlusPlus/PcapNgPlusPlus/issues/14)) |
 | Appending to a `.zst` file writes uncompressed blocks after the zstd stream, so the file can no longer be read; the reader hangs (found by append cases) | `light_pcapng_open_append`, `light_open` | `append/.../pcapng-example.pcapng.zst/packets` and `/new_link_type` (recorded as hangs) | Covered; recorded in the goldens ([#15](https://github.com/PcapPlusPlus/PcapNgPlusPlus/issues/15)) |
@@ -369,7 +372,7 @@ Moved out of M2: every spec block type and option code in every variant, and the
 - [x] One-time triage of legacy's sanitizer reports: ASan and UBSan report nothing beyond the triaged `memcpy(dst, NULL, 0)` pattern, which has no visible behavior. Leaks don't change a dump, so they aren't divergences; the M4 LSan gate covers them.
 - [x] Benchmark harness (speed and peak memory) building and running on the 9 platforms (`bench/`, the `Benchmarks` workflow)
 - [ ] Legacy-against-legacy noise runs on each platform, and per-platform tolerances set from them (continuing during M4; doesn't block it)
-- [x] Known legacy bugs triaged into `divergences.yaml`: all 11 to fix, each with an issue (#12 to #22). #22, the 32-bit `tv_sec` limit, was first a `keep`; it became a fix when the new code dropped the C API.
+- [x] Known legacy bugs triaged into `divergences.yaml`: all 14 to fix, each with an issue (#12 to #22, #28 to #30). #22, the 32-bit `tv_sec` limit, was first a `keep`; it became a fix when the new code dropped the C API. #28 to #30 came from comparing legacy's timestamp handling with the spec.
 
 ### M4: New implementation (phase 1)
 
@@ -389,7 +392,7 @@ Moved out of M2: every spec block type and option code in every variant, and the
 
 ### M6: Beyond LightPcapNg (phase 2)
 
-- [ ] Interpret more options (for example `if_tsoffset`, `epb_flags`), each a divergence from legacy's behavior
+- [ ] Interpret more options (for example `epb_flags`), each a divergence from legacy's behavior. `if_tsoffset` is already a phase-1 fix (#30).
 - [ ] Other features PcapPlusPlus needs that LightPcapNg doesn't have
 
 ## Open questions
@@ -459,3 +462,5 @@ Moved out of M2: every spec block type and option code in every variant, and the
 | 2026-11-28 | #22 (the 32-bit `tv_sec` limit) is a fix, not a keep, and the 32-bit expected-failure rule applies to legacy only | With no C API, the new code can use 64-bit seconds on every platform |
 | 2026-11-28 | Write scripts don't put interfaces in the file info; the 8 lines of `light_pcapng_open_write()` that would cover are an accepted coverage gap | PcapPlusPlus never does it, and the new C++ API has no C `file_info` to fill |
 | 2026-11-28 | The noise runs continue during M4 and don't block it | The tolerances only matter when the gates switch on, near the end of M4 |
+| 2026-11-28 | Reading's sub-second zeroing (#28), its 2554 limit at every resolution (#29) and ignoring `if_tsoffset` (#30) are fixes in phase 1; `if_tsoffset` moves out of M6 | The pcapng spec counts unsigned units from 1970 at the interface's resolution, plus a signed `if_tsoffset`; legacy's handling isn't backed by it |
+| 2026-11-28 | Several divergence entries may cover one test, sharing its expected dump | One case can show several legacy bugs, for example the timestamp boundary files |

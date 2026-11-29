@@ -50,15 +50,21 @@ def all_test_keys():
 
 
 def test_cases_match_tests(all_test_keys):
-    """Each pattern matches at least one test, and no test is covered by two entries."""
-    keys = all_test_keys
-    owner = {}
+    """Each pattern matches at least one test of the suite."""
     for entry in ENTRIES:
         for pattern in entry["cases"]:
-            matched = {k for k in keys if case_pattern_matches(k, pattern)}
-            assert matched, f"{entry['id']}: pattern {pattern!r} matches no test"
-            for key in matched:
-                assert owner.setdefault(key, entry["id"]) == entry["id"], f"{key} is in {owner[key]} and {entry['id']}"
+            assert any(case_pattern_matches(k, pattern) for k in all_test_keys), (
+                f"{entry['id']}: pattern {pattern!r} matches no test"
+            )
+
+
+def test_entries_sharing_a_test_agree_on_its_expected_dump(all_test_keys):
+    """A test can show several legacy bugs, so several entries may cover it, but they must not name different expected
+    dumps for it: one dump has to reflect all of the fixes."""
+    for key in all_test_keys:
+        entries = [e for e in ENTRIES if any(case_pattern_matches(key, p) for p in e["cases"])]
+        files = {(e.get("expected_dumps") or {}).get(key) for e in entries} - {None}
+        assert len(files) <= 1, f"{key}: {', '.join(e['id'] for e in entries)} name different expected dumps"
 
 
 def test_expected_dumps_exist_and_belong_to_the_entry():

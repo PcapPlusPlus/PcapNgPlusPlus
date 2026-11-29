@@ -13,7 +13,8 @@
 #   legacy          what legacy does
 #   expected        what the new code does
 #   cases           patterns over test IDs (relative to tests/, as pytest shows them), where * matches anything. Each
-#                   must match a test, and a test may belong to one entry only.
+#                   must match a test. A test showing several bugs may be in several entries; they then share one
+#                   expected dump.
 #   expected_dumps  {test ID: file under conformance/divergences/}: the new code's dump for that test, recorded and
 #                   reviewed in M4. Until then, a covered test fails for a new backend with the expected behavior.
 
@@ -166,3 +167,51 @@
   # No case needs an expected dump: the goldens already hold the correct values. The 32-bit expected-failure rule in
   # tests/conftest.py applies to legacy only, so the new backend must match them on 32-bit platforms too.
   cases: []
+
+- id: sub-second-timestamps-zeroed
+  issue: https://github.com/PcapPlusPlus/PcapNgPlusPlus/issues/28
+  decision: fix
+  summary: Reading zeroes a timestamp less than one second after the epoch
+  legacy: >-
+    light_get_next_packet() treats a timestamp whose seconds are 0 as invalid and returns 0 seconds and 0 nanoseconds,
+    so a packet at 0.5 s after 1970-01-01 loses its fraction.
+  expected: >-
+    A timestamp under one second is returned as 0 seconds and its nanoseconds: the pcapng spec counts time from
+    1970-01-01 00:00:00 UTC, and 0 is a valid count.
+  cases:
+    - "test_read.py::test_read[generated/timestamps/boundaries_*.pcapng/*]"
+    - "test_read.py::test_read[generated/timestamps/tsresol_159.pcapng/*]"
+    - "test_read.py::test_read[generated/timestamps/tsresol_twice.pcapng/*]"
+    - "test_read.py::test_read[generated/timestamps/tsresol_two_bytes.pcapng/*]"
+    - "test_read.py::test_read[generated/timestamps/tsresol_zero_length.pcapng/*]"
+
+- id: read-timestamps-capped-at-2554
+  issue: https://github.com/PcapPlusPlus/PcapNgPlusPlus/issues/29
+  decision: fix
+  summary: Reading zeroes every timestamp past 2554, whatever the interface's resolution
+  legacy: >-
+    light_get_next_packet() zeroes a timestamp whose seconds exceed MAXIMUM_PACKET_SECONDS_VALUE (UINT64_MAX / 10^9,
+    about the year 2554). That's the range of a 64-bit nanosecond count, but legacy applies it at every resolution,
+    so a microsecond-resolution file's later dates read as 0.
+  expected: >-
+    A timestamp is returned as long as its seconds fit the API's 64-bit seconds; the 2554 limit only applies where
+    the file's own resolution reaches it.
+  cases:
+    - "test_read.py::test_read[generated/timestamps/boundaries_seconds.pcapng/*]"
+    - "test_read.py::test_read[generated/timestamps/boundaries_micros.pcapng/*]"
+    - "test_read.py::test_read[generated/timestamps/boundaries_binary_2_10.pcapng/*]"
+    - "test_read.py::test_read[generated/timestamps/tsresol_128.pcapng/*]"
+
+- id: tsoffset-ignored
+  issue: https://github.com/PcapPlusPlus/PcapNgPlusPlus/issues/30
+  decision: fix
+  summary: The if_tsoffset option is ignored, so timestamps are off by the offset
+  legacy: >-
+    if_tsoffset (IDB option 14), the signed number of seconds the spec says must be added to every packet's
+    timestamp, isn't read at all.
+  expected: >-
+    An 8-byte if_tsoffset is added, in seconds, to each timestamp of that interface's packets; an if_tsoffset of any
+    other length is ignored. The result can be before 1970, which the API's signed seconds can hold.
+  cases:
+    - "test_read.py::test_read[generated/idb/ignored_options.pcapng/*]"
+    - "test_read.py::test_read[generated/timestamps/tsoffset_*.pcapng/*]"

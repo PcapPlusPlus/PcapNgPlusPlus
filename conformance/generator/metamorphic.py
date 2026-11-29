@@ -2,8 +2,9 @@
 interpret added to one block. Reading both must give the same dump, so these need no goldens.
 
 Legacy interprets six options: the SHB comment, hardware, OS and user app, the IDB's if_tsresol and the EPB comment.
+The new code also interprets if_tsoffset, which legacy ignores (divergence tsoffset-ignored), so it's left out here.
 Every other option code defined for SHB, IDB and EPB, and the four custom option codes, is added in turn, both
-before and after the options legacy does interpret. Zero-length values are left out: legacy stops reading a block's
+before and after the options that are interpreted. Zero-length values are left out: legacy stops reading a block's
 options at the first one (options/empty_option_ends_list covers that).
 """
 
@@ -31,7 +32,6 @@ UNINTERPRETED = {
         spec.IF_FILTER,
         spec.IF_OS,
         spec.IF_FCSLEN,
-        spec.IF_TSOFFSET,
         spec.IF_HARDWARE,
         spec.IF_TXSPEED,
         spec.IF_RXSPEED,
@@ -59,7 +59,6 @@ VALUE_SIZES = {
     ("idb", spec.IF_SPEED): 8,
     ("idb", spec.IF_TZONE): 4,
     ("idb", spec.IF_FCSLEN): 1,
-    ("idb", spec.IF_TSOFFSET): 8,
     ("idb", spec.IF_TXSPEED): 8,
     ("idb", spec.IF_RXSPEED): 8,
     ("epb", spec.EPB_FLAGS): 4,
