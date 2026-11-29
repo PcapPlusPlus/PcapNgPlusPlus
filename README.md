@@ -23,8 +23,8 @@ LightPcapNg is written in C and has accumulated bugs, edge cases and local patch
 
 - **Inputs:** a corpus generated from the pcapng spec (every block type and option, with malformed variants), real-world captures, and files found by fuzzing.
 - **Oracle:** golden outputs recorded from the legacy implementation. The new implementation must match them, except for intentional fixes listed in `conformance/divergences.yaml`.
-- **Memory:** no leaks or sanitizer reports, and peak memory within a tolerance of legacy's, on each of 8 platforms.
-- **Performance:** throughput within a tolerance of legacy's on every benchmark, on each of 8 platforms.
+- **Memory:** no leaks or sanitizer reports, and peak memory within a tolerance of legacy's, on each of 9 platforms.
+- **Performance:** throughput within a tolerance of legacy's on every benchmark, on each of 9 platforms.
 
 Details are in [`docs/PLAN.md`](docs/PLAN.md).
 

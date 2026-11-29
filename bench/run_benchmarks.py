@@ -8,7 +8,9 @@
 4. Checks, per benchmark:
    - speed: the candidate's throughput is at least --min-throughput of the baseline's;
    - memory: the candidate's peak is at most the baseline's x (1 + --memory-tolerance) + --memory-slack-mb;
-   - growth: the candidate's peak on the large input is at most its small-input peak, with the same margin.
+   - growth: the candidate's peak grows from the small to the large input by at most the baseline's growth, with the
+     same margin. Relative to the baseline, because an allocator can raise the peak with the number of allocations
+     even without a leak (FreeBSD's jemalloc does: legacy itself grows there).
 
 By default it compares "legacy-b" with "legacy": two identical backends, so every difference is runner noise. That's
 how the tolerances get calibrated per platform. With --gate, a failed check fails the run; without it, the run only
@@ -114,6 +116,9 @@ def main():
         base_peak = memory[(benchmark, args.baseline, "large")]
         cand_peak = memory[(benchmark, args.candidate, "large")]
         cand_small = memory[(benchmark, args.candidate, "small")]
+        base_small = memory[(benchmark, args.baseline, "small")]
+        base_growth = max(base_peak - base_small, 0)
+        cand_growth = max(cand_peak - cand_small, 0)
         rows.append(
             {
                 "benchmark": benchmark,
@@ -124,9 +129,11 @@ def main():
                 "baselinePeakBytes": base_peak,
                 "candidatePeakBytes": cand_peak,
                 "candidateSmallPeakBytes": cand_small,
-                "baselineSmallPeakBytes": memory[(benchmark, args.baseline, "small")],
+                "baselineSmallPeakBytes": base_small,
+                "baselineGrowthBytes": base_growth,
+                "candidateGrowthBytes": cand_growth,
                 "memoryOk": cand_peak <= base_peak * (1 + args.memory_tolerance) + slack,
-                "growthOk": cand_peak <= cand_small * (1 + args.memory_tolerance) + slack,
+                "growthOk": cand_growth <= base_growth * (1 + args.memory_tolerance) + slack,
             }
         )
 
@@ -143,16 +150,19 @@ def main():
         "",
         f"Large inputs {args.large_mb} MB, small {args.small_mb} MB; {args.repetitions} repetitions, median. "
         f"Limits: throughput >= {args.min_throughput:.0%}; peak <= baseline x {1 + args.memory_tolerance:.2f} "
-        f"+ {args.memory_slack_mb:g} MB; large-input peak <= small-input peak with the same margin.",
+        f"+ {args.memory_slack_mb:g} MB; growth from the small to the large input <= baseline's growth with the "
+        "same margin.",
         "",
-        "| Benchmark | Baseline ms | Candidate ms | Throughput | Peak MB (base / cand / cand small) | Speed | Memory | Growth |",
-        "| --- | --- | --- | --- | --- | --- | --- | --- |",
+        "| Benchmark | Baseline ms | Candidate ms | Throughput | Peak MB (base / cand) | Growth MB (base / cand) "
+        "| Speed | Memory | Growth |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
     ]
     for r in rows:
         lines.append(
             f"| {r['benchmark']} | {r['baselineMs']:.1f} | {r['candidateMs']:.1f} | {r['throughputRatio']:.1%} "
-            f"| {r['baselinePeakBytes'] / MB:.1f} / {r['candidatePeakBytes'] / MB:.1f} / "
-            f"{r['candidateSmallPeakBytes'] / MB:.1f} | {mark(r['speedOk'])} | {mark(r['memoryOk'])} "
+            f"| {r['baselinePeakBytes'] / MB:.1f} / {r['candidatePeakBytes'] / MB:.1f} "
+            f"| {r['baselineGrowthBytes'] / MB:.2f} / {r['candidateGrowthBytes'] / MB:.2f} "
+            f"| {mark(r['speedOk'])} | {mark(r['memoryOk'])} "
             f"| {mark(r['growthOk'])} |"
         )
     failures = sum(not (r["speedOk"] and r["memoryOk"] and r["growthOk"]) for r in rows)

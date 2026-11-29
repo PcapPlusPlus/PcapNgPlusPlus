@@ -31,7 +31,7 @@ The driver, `run_benchmarks.py`, uses only the Python standard library:
 
 `legacy-b` is a second, identical legacy backend. Comparing it with `legacy` measures the runner's noise, which is how the tolerances get calibrated per platform. When the new backend exists, it becomes the candidate.
 
-In CI, the `Benchmarks` workflow (`.github/workflows/benchmarks.yml`) runs on the 8 benchmark platforms:
+In CI, the `Benchmarks` workflow (`.github/workflows/benchmarks.yml`) runs on the 9 benchmark platforms:
 
 - on demand, from the Actions tab or with `gh workflow run Benchmarks`;
 - on pull requests that change `bench/`.
@@ -56,7 +56,7 @@ Each platform's report is uploaded as an artifact, and its table goes to the run
   - each benchmark runs once per backend and input size, in its own process;
   - that process reports the OS's peak resident memory: `getrusage()` on Linux, macOS and FreeBSD, and `GetProcessMemoryInfo()` on Windows;
   - inputs are generated in a separate process, and write benchmarks generate packets one at a time into a reused buffer, so the peak is the backend's;
-  - the large-input peak compared with the small-input peak shows whether memory grows with the file.
+  - growth is the rise in peak from the small to the large input. The candidate's must be at most the baseline's, with the same margin. That's relative to the baseline because an allocator can raise the peak with the number of allocations even without a leak, as FreeBSD's does.
 - **The benchmark path is thin:** open, iterate the packets touching their lengths and data, close. The conformance tool's dump isn't used, since building it would dominate the timing.
 
 ## Benchmarks
