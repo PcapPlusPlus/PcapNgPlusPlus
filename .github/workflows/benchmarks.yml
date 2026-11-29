@@ -1,0 +1,225 @@
+name: Benchmarks
+# On demand for now: the benchmarks only gate the new implementation, so they run nightly from late M4
+# (docs/PLAN.md). Until then, comparing "legacy-b" with "legacy" (two identical backends) measures each runner's
+# noise, which is what the per-platform tolerances get calibrated from. A PR that changes the benchmarks also runs
+# them, with the default settings, so the harness is checked on every platform.
+on:
+  pull_request:
+    paths:
+      - "bench/**"
+      - ".github/workflows/benchmarks.yml"
+  workflow_dispatch:
+    inputs:
+      large-mb:
+        description: Packet data in the large inputs (MB)
+        default: "64"
+      repetitions:
+        description: Repetitions per benchmark
+        default: "5"
+      candidate:
+        description: Backend to compare with legacy
+        default: legacy-b
+      gate:
+        description: Fail when a benchmark is outside the tolerances
+        type: boolean
+        default: false
+
+env:
+  BUILD_DIR: build
+  # A pull_request run has no inputs, so each falls back to the workflow_dispatch default
+  BENCH_ARGS: >-
+    --large-mb ${{ inputs.large-mb || '64' }} --repetitions ${{ inputs.repetitions || '5' }}
+    --candidate ${{ inputs.candidate || 'legacy-b' }} ${{ inputs.gate && '--gate' || '' }}
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    name: linux (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    container: seladb/${{ matrix.image }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: ubuntu-latest
+            image: ubuntu2604
+          - arch: arm64
+            runner: ubuntu-26.04-arm
+            image: ubuntu2604-arm64
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Build
+        run: |
+          cmake -DCMAKE_BUILD_TYPE=Release -DPCAPNGPP_BUILD_BENCHMARKS=ON -DLIGHT_PCAPNG_ZSTD=ON -S . -B "$BUILD_DIR"
+          cmake --build "$BUILD_DIR" -j --target pcapng-bench
+
+      - name: Run benchmarks
+        run: python3 bench/run_benchmarks.py --bench-path "$BUILD_DIR/bench/pcapng-bench" --report report.json $BENCH_ARGS
+
+      - name: Upload report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: benchmarks-linux-${{ matrix.arch }}
+          path: report.json
+
+  macos:
+    name: macos (${{ matrix.arch }})
+    runs-on: ${{ matrix.os-version }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            os-version: macos-26
+          - arch: x64
+            os-version: macos-26-intel
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Build
+        run: |
+          brew install zstd
+          cmake -DCMAKE_BUILD_TYPE=Release -DPCAPNGPP_BUILD_BENCHMARKS=ON -DLIGHT_PCAPNG_ZSTD=ON -S . -B "$BUILD_DIR"
+          cmake --build "$BUILD_DIR" -j --target pcapng-bench
+
+      - name: Run benchmarks
+        run: python bench/run_benchmarks.py --bench-path "$BUILD_DIR/bench/pcapng-bench" --report report.json $BENCH_ARGS
+
+      - name: Upload report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: benchmarks-macos-${{ matrix.arch }}
+          path: report.json
+
+  visual-studio:
+    name: visual-studio (${{ matrix.arch }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            os: windows-2025
+            generator: "Visual Studio 18 2026"
+            config-zstd: ON
+            vcpkg-triplet: x64-windows-static-md
+          - arch: Win32
+            os: windows-2025
+            generator: "Visual Studio 18 2026"
+            config-zstd: OFF
+          - arch: ARM64
+            os: windows-11-arm
+            generator: "Visual Studio 18 2026"
+            config-zstd: OFF
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Install zstd
+        if: matrix.config-zstd == 'ON'
+        run: |
+          & "$env:VCPKG_INSTALLATION_ROOT\vcpkg" install zstd:${{ matrix.vcpkg-triplet }}
+          $prefix = "$env:VCPKG_INSTALLATION_ROOT\installed\${{ matrix.vcpkg-triplet }}"
+          echo "ZSTD_FLAGS=-DCMAKE_PREFIX_PATH=$prefix" >> $env:GITHUB_ENV
+
+      - name: Build
+        run: |
+          cmake -G "${{ matrix.generator }}" -A ${{ matrix.arch }} -DPCAPNGPP_BUILD_BENCHMARKS=ON -DLIGHT_PCAPNG_ZSTD=${{ matrix.config-zstd }} $env:ZSTD_FLAGS -S . -B "$env:BUILD_DIR"
+          cmake --build "$env:BUILD_DIR" --config Release -j --target pcapng-bench
+
+      - name: Run benchmarks
+        shell: bash
+        run: python bench/run_benchmarks.py --bench-path "$BUILD_DIR/bench/Release/pcapng-bench.exe" --report report.json $BENCH_ARGS
+
+      - name: Upload report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: benchmarks-visual-studio-${{ matrix.arch }}
+          path: report.json
+
+  mingw-w64:
+    name: mingw-w64 (x64)
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Setup MSYS2
+        uses: msys2/setup-msys2@ec48f7c5447b3140e2b088413ae3a55687bccb6e # v2.33.0
+        with:
+          msystem: mingw64
+          path-type: inherit
+          install: >-
+            mingw-w64-x86_64-cmake
+            mingw-w64-x86_64-gcc
+            mingw-w64-x86_64-make
+            mingw-w64-x86_64-zstd
+
+      - name: Build
+        run: |
+          cmake -G "MinGW Makefiles" -DCMAKE_BUILD_TYPE=Release -DPCAPNGPP_BUILD_BENCHMARKS=ON -DLIGHT_PCAPNG_ZSTD=ON -S . -B "$BUILD_DIR"
+          cmake --build "$BUILD_DIR" -j --target pcapng-bench
+
+      - name: Run benchmarks
+        run: python bench/run_benchmarks.py --bench-path "$BUILD_DIR/bench/pcapng-bench.exe" --report report.json $BENCH_ARGS
+
+      - name: Upload report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: benchmarks-mingw-w64-x64
+          path: report.json
+
+  freebsd:
+    name: freebsd (x64)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Build and run in FreeBSD
+        uses: vmactions/freebsd-vm@811efaaac0668df8bfb8308c3ec997b5ab50037b # v1.6.0
+        with:
+          release: "15.1"
+          usesh: true
+          envs: BENCH_ARGS
+          prepare: pkg install -y cmake zstd git python
+          run: |
+            set -e
+            cmake -DCMAKE_BUILD_TYPE=Release -DPCAPNGPP_BUILD_BENCHMARKS=ON -DLIGHT_PCAPNG_ZSTD=ON -S . -B build
+            cmake --build build -j$(sysctl -n hw.ncpu) --target pcapng-bench
+            python bench/run_benchmarks.py --bench-path build/bench/pcapng-bench --report report.json $BENCH_ARGS
+
+      - name: Upload report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: benchmarks-freebsd-x64
+          path: report.json

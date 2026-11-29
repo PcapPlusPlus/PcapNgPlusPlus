@@ -45,6 +45,11 @@ endif()
 add_subdirectory(legacy)
 add_library(light_pcapng_legacy ALIAS light_pcapng)
 
+option(PCAPNGPP_BUILD_BENCHMARKS "Build the benchmarks (downloads Google Benchmark)" OFF)
+if(PCAPNGPP_BUILD_BENCHMARKS)
+  add_subdirectory(bench)
+endif()
+
 option(PCAPNGPP_BUILD_CONFORMANCE "Build the conformance tool" ON)
 if(PCAPNGPP_BUILD_CONFORMANCE)
   add_subdirectory(conformance/third_party)

@@ -166,7 +166,7 @@ conformance/
 ├── third_party/nlohmann/   # json.hpp 3.11.3, vendored
 ├── coverage/               # reachability.py (static analysis) -> gcovr.cfg exclusions; check_report.py
 └── tests/                  # pytest: test_read, test_write, test_append, test_metamorphic, test_generator
-bench/                      # (planned) Google Benchmark, both backends: speed and peak memory, 8 platforms
+bench/                      # pcapng-bench (Google Benchmark) and run_benchmarks.py: speed and peak memory, 8 platforms
 fuzz/                       # (planned) FuzzPcapNgDiff.cpp
 scripts/sync-legacy.sh      # copy legacy from a PcapPlusPlus commit, then regen goldens
 codecov.yml                 # coverage must not drop
@@ -279,7 +279,8 @@ The suite builds behind its own CMake options and runs on every PR, with coverag
 
 - CMake options:
   - existing: `PCAPNGPP_BUILD_CONFORMANCE` (the tool, on by default), `PCAPNGPP_BUILD_COVERAGE`, `PCAPNGPP_BUILD_SANITIZERS`, and legacy's `LIGHT_PCAPNG_ZSTD`;
-  - planned: options for benchmarks and the fuzz target.
+  - `PCAPNGPP_BUILD_BENCHMARKS` (off by default; downloads Google Benchmark);
+  - planned: an option for the fuzz target.
 - The default build type is Release, as in PcapPlusPlus.
 - `legacy/` builds as its own target, `light_pcapng_legacy`, until it is deleted.
 
@@ -292,7 +293,7 @@ The suite builds behind its own CMake options and runs on every PR, with coverag
 | Every PR | ASan, LSan and UBSan over the full corpus on the new backend, as a gate | Linux | Planned (M4) |
 | Every PR, during migration | Differential tests, legacy vs new | Linux | Planned (M4) |
 | Nightly | Differential fuzzing, 30 minutes | Linux | Planned (M4) |
-| On demand; nightly from late M4 | Benchmarks: speed ratio and peak memory against legacy | The 8 benchmark platforms | Planned (harness and noise runs in M3) |
+| On demand, and on PRs that change `bench/`; nightly from late M4 | Benchmarks: speed ratio and peak memory against legacy (`.github/workflows/benchmarks.yml`) | The 8 benchmark platforms | Harness running; comparing `legacy-b` with `legacy` until the new backend exists |
 
 ## Milestones
 
@@ -325,7 +326,7 @@ Moved out of M2: every spec block type and option code in every variant, and the
 - [x] Inputs where legacy crashes or hangs are recorded as `crash` and `hang` goldens
 - [x] ASan and UBSan job on legacy, as corpus hygiene (`PCAPNGPP_BUILD_SANITIZERS`, `--sanitizer-mode`)
 - [x] One-time triage of legacy's sanitizer reports: ASan and UBSan report nothing beyond the triaged `memcpy(dst, NULL, 0)` pattern, which has no visible behavior. Leaks don't change a dump, so they aren't divergences; the M4 LSan gate covers them.
-- [ ] Benchmark harness (speed and peak memory) building and running on the 8 platforms
+- [x] Benchmark harness (speed and peak memory) building and running on the 8 platforms (`bench/`, the `Benchmarks` workflow)
 - [ ] Legacy-against-legacy noise runs on each platform, and per-platform tolerances set from them
 - [x] Known legacy bugs triaged into `divergences.yaml`: 10 to fix, 1 to keep (the 32-bit `tv_sec` limit of the C API), each with an issue (#12 to #22)
 
@@ -405,3 +406,6 @@ Moved out of M2: every spec block type and option code in every variant, and the
 | 2026-11-28 | Benchmarks run on 8 platforms (Linux x64 and arm64, macOS arm64 and x64, Visual Studio x64, Win32 and ARM64, MinGW64, FreeBSD), each gated on its own new/legacy ratio | A slowdown or memory increase on one platform must not hide behind good numbers on the others |
 | 2026-11-28 | Starting tolerances: peak memory ≤ legacy × 1.10 + 1 MB, throughput ≥ 95% of legacy, both per platform; revisited from legacy-against-legacy noise runs | Shared runners are noisy, by different amounts per platform; measured noise, not a guess, should set the final numbers |
 | 2026-11-28 | Benchmarks run on demand, and nightly from late M4; not on every PR | They only gate the new implementation, so there's nothing to compare until it's nearly complete |
+| 2026-11-28 | Noise is measured by benchmarking `legacy-b`, a second identical legacy backend, against `legacy` | Two identical backends make every difference runner noise; once the new backend exists, it takes `legacy-b`'s place |
+| 2026-11-28 | Benchmark inputs default to 64 MB of packet data (4 MB for the small inputs); the option-dense input holds a quarter of that, and the level-10 zstd write a 32nd | Large enough for stable medians, small enough for 8 hosted runners; legacy maps level 10 to zstd's level 21, about 30 times slower |
+| 2026-11-28 | The `Benchmarks` workflow runs on demand and on PRs that change `bench/` | GitHub only dispatches workflows on the default branch, and a harness change should be checked on every platform before merging |
