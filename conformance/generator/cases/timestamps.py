@@ -6,6 +6,8 @@
   is written at several resolutions.
 """
 
+import struct
+
 from .. import builder as b
 from .. import pcapng_spec as spec
 from . import case
@@ -69,3 +71,32 @@ for _name, _value in [("seconds", 0), ("micros", 6), ("nanos", 9), ("binary_2_10
         ticks = [s * ticks_per_second for s in seconds if s * ticks_per_second <= MAX_TICKS]
         ticks += [ticks_per_second - 1, MAX_TICKS]  # just under 1 second, and the largest timestamp
         return file_at(value, ticks)
+
+
+# if_tsoffset: seconds added to every timestamp (legacy ignores it)
+TSOFFSET_SECONDS = 1_700_000_000
+
+
+def tsoffset_file(offset_bytes, tsresol=None):
+    options = [b.Option(spec.IF_TSOFFSET, offset_bytes)]
+    if tsresol is not None:
+        options.append(b.Option(spec.IF_TSRESOL, bytes([tsresol])))
+    ticks_per_second = spec.tsresol_ticks_per_second(tsresol) if tsresol is not None else 10**6
+    packets = [b.epb(b.packet_data(16, seed=i), timestamp=t * ticks_per_second + ticks_per_second // 4)
+               for i, t in enumerate([0, 1, 60, 3600])]
+    return b.single_section(b.shb(), b.idb(options=options), *packets)
+
+
+for _name, _offset, _tsresol in [("positive", TSOFFSET_SECONDS, None), ("negative", -3600, None),
+                                 ("before_epoch", -TSOFFSET_SECONDS, None), ("nanos", TSOFFSET_SECONDS, 9),
+                                 ("zero", 0, None)]:
+
+    @case(f"timestamps/tsoffset_{_name}", f"if_tsoffset {_offset} s, packets at 0 to 3600 s"
+          + (f", if_tsresol {_tsresol}" if _tsresol is not None else ""))
+    def _tsoffset(offset=_offset, tsresol=_tsresol):
+        return tsoffset_file(struct.pack("<q", offset), tsresol)
+
+
+@case("timestamps/tsoffset_four_bytes", "An if_tsoffset of 4 bytes (the spec says 8)", valid=False)
+def tsoffset_four_bytes():
+    return tsoffset_file(struct.pack("<i", 3600))

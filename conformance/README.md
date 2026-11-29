@@ -82,7 +82,7 @@ Deliberate fixes are in `divergences.yaml`. Each entry has:
 - the expected behavior;
 - the tests whose goldens show the bug, as patterns where `*` matches anything.
 
-For a backend other than legacy, a test a `fix` entry covers is compared with the entry's expected dump in `divergences/` instead of the golden. Until that dump is recorded in M4, the test fails and shows the expected behavior. `test_divergences.py` checks that every entry is complete, has an issue, matches existing tests, and doesn't share a test with another entry.
+For a backend other than legacy, a test that `fix` entries cover is compared with their expected dump in `divergences/` instead of the golden. Until that dump is recorded in M4, the test fails and shows the expected behavior. A test that shows several legacy bugs can be in several entries; they then share one expected dump, which reflects all the fixes. `test_divergences.py` checks that every entry is complete, has an issue and matches existing tests, and that entries sharing a test don't name different expected dumps for it.
 
 ## pcapng-conformance-tool
 

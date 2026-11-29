@@ -216,12 +216,20 @@ def case_pattern_matches(test_key, pattern):
     return re.fullmatch(".*".join(re.escape(part) for part in pattern.split("*")), test_key) is not None
 
 
+def divergences_for(test_key, divergences=None):
+    """Every divergences.yaml entry covering a test (its ID relative to tests/). A test can show several legacy bugs,
+    so several entries may cover it; they then share one expected dump, which reflects all of their fixes."""
+    return [
+        entry
+        for entry in (load_divergences() if divergences is None else divergences)
+        if any(case_pattern_matches(test_key, pattern) for pattern in entry["cases"])
+    ]
+
+
 def divergence_for(test_key, divergences=None):
-    """The divergences.yaml entry covering a test (its ID relative to tests/), or None."""
-    for entry in load_divergences() if divergences is None else divergences:
-        if any(case_pattern_matches(test_key, pattern) for pattern in entry["cases"]):
-            return entry
-    return None
+    """The first entry covering a test, or None."""
+    entries = divergences_for(test_key, divergences)
+    return entries[0] if entries else None
 
 
 def test_key(request):
@@ -235,17 +243,18 @@ def compare_with_golden(golden, actual, crash, regen_golden, request=None, backe
     For a backend other than legacy, a test that a `fix` entry in divergences.yaml covers is compared with the
     entry's expected dump instead, since the golden records the legacy bug."""
     if request is not None and backend != "legacy":
-        entry = divergence_for(test_key(request))
-        if entry and entry["decision"] == "fix":
-            key = test_key(request)
-            expected_file = (entry.get("expected_dumps") or {}).get(key)
-            if not expected_file:
+        key = test_key(request)
+        fixes = [e for e in divergences_for(key) if e["decision"] == "fix"]
+        if fixes:
+            files = {(e.get("expected_dumps") or {}).get(key) for e in fixes} - {None}
+            if not files:
+                expected = "\n".join(f"- {e['id']} ({e['issue']}): {e['expected']}" for e in fixes)
                 pytest.fail(
-                    f"divergence {entry['id']} ({entry['issue']}) covers this test but has no expected dump for it "
-                    f"yet. Expected behavior: {entry['expected']}",
+                    f"divergences cover this test but none has an expected dump for it yet. Expected behavior:\n"
+                    f"{expected}",
                     pytrace=False,
                 )
-            golden = DIVERGENCES_DIR / expected_file
+            golden = DIVERGENCES_DIR / files.pop()
     if regen_golden:
         golden.parent.mkdir(parents=True, exist_ok=True)
         golden.write_bytes(actual)
