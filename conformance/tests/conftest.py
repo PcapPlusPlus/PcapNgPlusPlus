@@ -296,9 +296,11 @@ def expect_failure_if_timestamps_overflow(request, tool, golden, regen_golden, w
     - writing: `written_timestamps`, the tv_sec values a script passes, has one outside [0, 2^31). Larger values don't
       fit, and legacy's writer masks tv_sec to 32 unsigned bits, which turns a negative value into a date in 2106.
 
-    strict: if one starts passing, the run fails, so the mark gets removed."""
+    strict: if one starts passing, the run fails, so the mark gets removed.
+
+    Legacy only: the new code uses 64-bit seconds on every platform, so it must match the goldens there too (#22)."""
     bits = tool.info["timestampSecBits"]
-    if regen_golden or bits >= 64 or not golden.is_file():
+    if regen_golden or bits >= 64 or not golden.is_file() or request.getfixturevalue("backend") != "legacy":
         return
     limit = 2 ** (bits - 1)
     if any(not -limit <= sec < limit for sec in _timestamps(json.loads(golden.read_bytes()))):
