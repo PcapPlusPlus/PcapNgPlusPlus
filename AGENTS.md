@@ -99,7 +99,15 @@ ASAN_OPTIONS=detect_leaks=0:abort_on_error=1 python3 -m pytest --sanitizer-mode 
 
 If a new case fails only there, legacy hits undefined behavior on it, and its golden can't be trusted. Change the case so it doesn't, or, for a known legacy bug, add it to `conformance/sanitizer_known_issues.json` with the reason.
 
-`conformance/.clang-format` is a copy of PcapPlusPlus's config. Format with `clang-format` 19.1.6; `pip install clang-format==19.1.6` provides it.
+To run the benchmarks (see `bench/README.md`):
+
+```bash
+cmake -S . -B build-bench -DCMAKE_BUILD_TYPE=Release -DPCAPNGPP_BUILD_BENCHMARKS=ON -DLIGHT_PCAPNG_ZSTD=ON
+cmake --build build-bench --target pcapng-bench
+python3 bench/run_benchmarks.py --bench-path build-bench/bench/pcapng-bench
+```
+
+`conformance/.clang-format` is a copy of PcapPlusPlus's config, and `bench/.clang-format` is the same. Format with `clang-format` 19.1.6; `pip install clang-format==19.1.6` provides it.
 
 To sync `legacy/` with PcapPlusPlus:
 
