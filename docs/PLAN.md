@@ -376,6 +376,7 @@ Moved out of M2: every spec block type and option code in every variant, and the
 
 ### M4: New implementation (phase 1)
 
+- [ ] Architecture agreed in [`DESIGN.md`](DESIGN.md)
 - [ ] The C++14 API in `include/` and `src/` (`pcpp` namespace), covering what the 11 ext functions do: read, write, append, file info
 - [ ] `NewBackend` wired into the tool
 - [ ] ASan, LSan and UBSan as a hard gate on the new backend
@@ -464,3 +465,10 @@ Moved out of M2: every spec block type and option code in every variant, and the
 | 2026-11-28 | The noise runs continue during M4 and don't block it | The tolerances only matter when the gates switch on, near the end of M4 |
 | 2026-11-28 | Reading's sub-second zeroing (#28), its 2554 limit at every resolution (#29) and ignoring `if_tsoffset` (#30) are fixes in phase 1; `if_tsoffset` moves out of M6 | The pcapng spec counts unsigned units from 1970 at the interface's resolution, plus a signed `if_tsoffset`; legacy's handling isn't backed by it |
 | 2026-11-28 | Several divergence entries may cover one test, sharing its expected dump | One case can show several legacy bugs, for example the timestamp boundary files |
+| 2026-11-29 | The new code has no limit on interfaces per file; the divergence entry and issue come when it first runs the suite | Legacy's 32 comes from fixed C arrays; the spec allows 32-bit interface IDs |
+| 2026-11-29 | The new API reports errors with codes (null or `false`, plus `Error`), not exceptions | Malformed input is expected for a file reader; it matches PcapPlusPlus's file devices and works without exceptions |
+| 2026-11-29 | SHB strings are an `OptionalString` of our own, `std::optional` after a move past C++14 | Legacy and the dump distinguish a missing option from an empty one |
+| 2026-11-29 | The public classes are `PcapNgReader` and `PcapNgWriter` | Close to PcapPlusPlus's device names, without device semantics |
+| 2026-11-29 | Packet comments are a `StringView` of our own, `std::string_view` after a move past C++14 | No allocation per commented packet, without a dependency |
+| 2026-11-29 | Unit tests use Catch2 v3, with its amalgamated files kept in `tests/third_party/catch2/` | Simpler than GoogleTest, and still C++14; vendored like nlohmann/json |
+| 2026-11-29 | File paths are UTF-8 in phase 1, falling back to the ANSI code page on Windows when a path isn't valid UTF-8 | Small and local to the file I/O, and nothing that works with legacy breaks |
