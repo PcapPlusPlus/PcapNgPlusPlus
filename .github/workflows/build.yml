@@ -81,6 +81,7 @@ jobs:
   macos:
     name: macos (${{ matrix.os-version }}, ${{ matrix.arch }}, zstd ${{ matrix.config-zstd }})
     runs-on: ${{ matrix.os-version }}
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
@@ -104,7 +105,8 @@ jobs:
 
       - name: Install zstd
         if: matrix.config-zstd == 'ON'
-        run: brew install zstd
+        # Only if missing: Homebrew has no Intel packages any more, so an upgrade there builds zstd and CMake from source
+        run: brew list zstd >/dev/null 2>&1 || brew install zstd
 
       - name: Configure
         run: cmake -DLIGHT_PCAPNG_ZSTD=${{ matrix.config-zstd }} -DCMAKE_OSX_ARCHITECTURES=${{ matrix.arch }} -S . -B "$BUILD_DIR"

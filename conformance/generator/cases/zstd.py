@@ -25,8 +25,8 @@ def every_block_type():
     )
 
 
-def zstd_case(name, description, **zstd_args):
-    @case(f"zstd/{name}", description, suffix=".pcapng.zst")
+def zstd_case(name, description, suffix=".pcapng.zst", **zstd_args):
+    @case(f"zstd/{name}", description, suffix=suffix)
     def build():
         built = every_block_type()
         built.zstd = b.Zstd(**zstd_args)
@@ -36,6 +36,7 @@ def zstd_case(name, description, **zstd_args):
 
 
 zstd_case("one_frame", "Every block type in one zstd frame")
+zstd_case("zstd_extension", "A .zstd extension instead of .zst", suffix=".pcapng.zstd")
 zstd_case("seven_byte_blocks", "zstd blocks of 7 bytes, so every record spans several blocks", block_size=7)
 zstd_case("frame_split_mid_epb", "Two zstd frames, split in the middle of the first EPB", frame_splits=[90])
 zstd_case("frame_per_50_bytes", "A new zstd frame every 50 bytes", frame_splits=list(range(50, 400, 50)))

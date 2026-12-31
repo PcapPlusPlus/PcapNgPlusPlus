@@ -1,0 +1,41 @@
+{
+  "formatVersion": 1,
+  "operation": "append",
+  "opened": true,
+  "fileInfo": {
+    "majorVersion": 1,
+    "minorVersion": 0,
+    "fileComment": "a capture",
+    "hardwareDesc": "x86_64",
+    "osDesc": "Linux 6.8",
+    "userAppDesc": "PcapPlusPlus 25.05",
+    "interfaces": [
+      {"linkType":1,"ticksPerSecond":1000000000}
+    ]
+  },
+  "file": {
+    "compressed": false,
+    "size": 224,
+    "sha256": "a0408668fbb2b4301474e0dabefdd2eafb390b00266802ce7b6227558deca025"
+  },
+  "reread": {
+    "readAllInterfaces": false,
+    "opened": true,
+    "fileInfo": {
+      "majorVersion": 1,
+      "minorVersion": 0,
+      "fileComment": "a capture",
+      "hardwareDesc": "x86_64",
+      "osDesc": "Linux 6.8",
+      "userAppDesc": "PcapPlusPlus 25.05",
+      "interfaces": []
+    },
+    "packetCount": 1,
+    "packets": [
+      {"interfaceId":0,"linkType":1,"timestampSec":1700000000,"timestampNsec":0,"capturedLength":60,"originalLength":60,"comment":null,"data":"000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b"}
+    ],
+    "interfacesAfterRead": [
+      {"linkType":1,"ticksPerSecond":1000000000}
+    ]
+  }
+}

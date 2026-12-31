@@ -3,6 +3,7 @@ independent parser (python-pcapng) exactly as the case built it. A builder bug w
 into the goldens, since a golden records whatever legacy does with the file."""
 
 import io
+import struct
 import sys
 
 import pcapng
@@ -177,7 +178,7 @@ def test_tsresol_conversion():
     assert [spec.tsresol_ticks_per_second(v) for v in (0, 6, 9, 128, 138)] == [1, 10**6, 10**9, 1, 1024]
 
 
-@pytest.mark.parametrize("case", [pytest.param(c, id=c.case_id) for c in all_cases() if not c.case_id.endswith(".zst")])
+@pytest.mark.parametrize("case", [pytest.param(c, id=c.case_id) for c in all_cases() if not c.case_id.endswith((".zst", ".zstd"))])
 def test_case_needs_no_unportable_allocation(case):
     """No case may make legacy allocate a body of 1 GB or more: whether that succeeds differs between platforms (it
     aborts the process on 32-bit MSVC), so the golden would only hold on some of them."""
@@ -185,10 +186,12 @@ def test_case_needs_no_unportable_allocation(case):
     assert largest < MAX_PORTABLE_ALLOCATION, f"legacy would allocate {largest} bytes"
 
 
-def test_legacy_model_finds_the_win32_crash():
-    """The two bit flips that crashed on 32-bit MSVC in CI (SHB length 40 -> 44 and 40 -> 56) need a huge allocation."""
-    from generator.cases.bitflips import flipped, length_fields
-
-    offset = next(o for name, o, _, _ in length_fields() if name == "shb_length")
-    for bit in (2, 4):
-        assert largest_body_allocation(flipped(offset, "I", bit)[0]) >= MAX_PORTABLE_ALLOCATION
+def test_legacy_model_finds_huge_allocations():
+    """A length near 4 GB needs a huge allocation, at the start of the file or where a mismatched footer leads. A length
+    below the block type's minimum doesn't: legacy rejects it (it once wrapped around to nearly 4 GB)."""
+    huge = struct.pack("<II", spec.EPB, 0xFFFFFFF0)
+    mismatched_footer = struct.pack("<III", 0x12345678, 12, 16)
+    too_short = struct.pack("<II", spec.EPB, 8)
+    assert largest_body_allocation(huge) >= MAX_PORTABLE_ALLOCATION
+    assert largest_body_allocation(mismatched_footer + huge) >= MAX_PORTABLE_ALLOCATION
+    assert largest_body_allocation(mismatched_footer + too_short + huge) == 0

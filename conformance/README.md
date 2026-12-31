@@ -243,7 +243,7 @@ Strings (file info and comments) use the dump's convention: code point U+00NN is
 | Field | Meaning |
 | --- | --- |
 | `opened` | False if `light_pcapng_open_write()` returned null |
-| `file` | Null if no file was created. For an uncompressed file: its size and sha256, so the bytes themselves are compared. For a compressed file, both are null: they depend on the zstd version, which differs between platforms, and `reread` still checks the content. |
+| `file` | Null if no file was created. For an uncompressed file: its size and sha256, so the bytes themselves are compared. For a compressed file, both are null: they depend on the zstd version, which differs between platforms, and `reread` still checks the content. `test_higher_compression_level_writes_smaller_file` checks that the level has an effect. |
 | `reread` | The written file read back with `light_pcapng_open_read()` in default mode, as PcapPlusPlus would; null if there is no file |
 
 ## Append scripts
@@ -251,6 +251,8 @@ Strings (file info and comments) use the dump's convention: code point U+00NN is
 An append script is a JSON file in `cases/append/` with only `description` and `steps`, in the same format as a write script's. A file's info, compression and name come from the file being appended to.
 
 The append dump has the same `opened`, `file` and `reread` fields as the write dump. It adds `fileInfo`: `light_pcang_get_file_info()` right after opening, which shows the interfaces append found while reading the whole file. `file` always has the size and sha256, because append never compresses, even on a `.zst` file.
+
+`test_append_to_written_file` also runs each append script on files the backend has just written, from the write scripts in `WRITTEN_FILE_CASES` (`tests/test_append.py`). Its goldens are `golden/append/written/<write case ID>/<script>.json`.
 
 ## Generated cases
 
@@ -277,17 +279,16 @@ The families:
 | `sections` | Two and three sections, a section without an IDB, big-endian sections |
 | `timestamps` | `if_tsresol` values that overflow legacy's `uint32_t`, malformed `if_tsresol` options, each seconds boundary at five resolutions |
 | `options` | For each option legacy interprets: no `opt_endofopt`, a length 1 too long, length 0xFFFF, no padding, repeated, after an unknown option. Also a zero-length option, junk after `opt_endofopt`, 2000 options, and options on the wrong block. |
-| `blocks` | Other block types (copied raw), unknown blocks of 12 to 15 bytes, LightPcapNg's custom block, the EPB captured-length clamp, trailing junk |
-| `zstd` | Raw (stored) zstd frames with frame and block boundaries inside records, more data than legacy's decompression buffer, a truncated stream |
+| `blocks` | Other block types (copied raw), unknown blocks of 12 to 15 bytes, blocks too short for their fixed fields or framing, LightPcapNg's custom block, the EPB captured-length clamp, trailing junk |
+| `zstd` | Raw (stored) zstd frames with frame and block boundaries inside records, more data than legacy's decompression buffer, a truncated stream, a `.zstd` extension |
 | `truncation` | A small file cut at every byte |
-| `bitflips` | Each of the low 12 bits flipped in every length field of the same file, except flips that would make legacy allocate near 4 GB |
+| `bitflips` | Each of the low 12 bits flipped in every length field of the same file |
 
-Some malformed inputs aren't generated, because legacy's result for them isn't deterministic:
+One kind of malformed input isn't generated, because legacy's result for it isn't deterministic:
 
-- **A known block type too short for its fixed fields** (for example, an EPB under 32 bytes). Legacy reads past its buffer.
-- **A block length below 12, or far larger than the file.** Legacy computes a body length near 4 GB, and whether that allocation succeeds depends on the platform. This can also happen indirectly: after a damaged block, legacy may read a garbage length from the middle of the next one. `generator/legacy_model.py` models legacy's record framing, and `test_generator.py` checks that no case makes legacy allocate 1 GB or more.
+- **A block length far larger than the file.** Legacy allocates the body without checking the result, and whether an allocation near 4 GB succeeds depends on the platform. This can also happen indirectly: after a damaged block, legacy may read a garbage length from the middle of the next one. `generator/legacy_model.py` models legacy's record framing, and `test_generator.py` checks that no case makes legacy allocate 1 GB or more.
 
-These belong in the sanitizer job.
+Those files belong in the sanitizer job. Blocks too short for their type's fixed fields are generated: legacy rejects them since PcapPlusPlus patch #2414.
 
 The metamorphic test takes every option code defined for SHB, IDB and EPB that legacy doesn't interpret, plus the four custom option codes. It adds each one to a valid base file, before and then after the options legacy does read, and checks that the dump is unchanged. Zero-length values are left out, because legacy stops reading options at the first one (`options/empty_option_ends_list`).
 

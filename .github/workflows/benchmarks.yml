@@ -90,7 +90,8 @@ jobs:
 
       - name: Build
         run: |
-          brew install zstd
+          # Only if missing: see build.yml
+          brew list zstd >/dev/null 2>&1 || brew install zstd
           cmake -DCMAKE_BUILD_TYPE=Release -DPCAPNGPP_BUILD_BENCHMARKS=ON -DLIGHT_PCAPNG_ZSTD=ON -S . -B "$BUILD_DIR"
           cmake --build "$BUILD_DIR" -j --target pcapng-bench
 

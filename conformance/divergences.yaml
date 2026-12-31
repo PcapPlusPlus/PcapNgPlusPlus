@@ -29,6 +29,7 @@
   expected: The same packets as in default mode, with every interface known from the start.
   cases:
     - "test_read.py::test_read[*.zst/all_interfaces]"
+    - "test_read.py::test_read[*.zstd/all_interfaces]"
 
 - id: long-option-heap-overflow
   issue: https://github.com/PcapPlusPlus/PcapNgPlusPlus/issues/13
@@ -75,9 +76,9 @@
     garbage length asks for nearly 4 GB; on 32-bit MSVC the failed allocation's null pointer goes to fread(), which
     aborts the process. Elsewhere the read fails cleanly.
   expected: A block longer than the rest of the file is a clean read error, without allocating it, on every platform.
-  # The bit flips that reach this are left out of the corpus (generator/legacy_model.py): their legacy result
-  # differs between platforms. With this fix the new code's result doesn't, so they can come back in M4 with
-  # expected dumps.
+  # Files that reach this are left out of the corpus (generator/legacy_model.py): their legacy result differs between
+  # platforms. With this fix the new code's result doesn't, so they can be added in M4 with expected dumps. Lengths too
+  # short for their block type no longer reach it: legacy rejects them since PcapPlusPlus patch #2414.
   cases: []
 
 - id: sections-do-not-reset-interfaces
