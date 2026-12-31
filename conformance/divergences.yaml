@@ -216,3 +216,18 @@
   cases:
     - "test_read.py::test_read[generated/idb/ignored_options.pcapng/*]"
     - "test_read.py::test_read[generated/timestamps/tsoffset_*.pcapng/*]"
+
+- id: reading-resumes-after-error
+  issue: https://github.com/PcapPlusPlus/PcapNgPlusPlus/issues/36
+  decision: fix
+  summary: After a damaged block, reading reports the end, then returns more packets if asked again
+  legacy: >-
+    When light_read_record() rejects a damaged block, light_get_next_packet() returns 0, the same as at the end of the
+    file, but nothing records the error. The next call reads on from wherever the file position was left. If a block's
+    two length fields don't match, that's the start of the next block, so a caller told there are no more packets gets
+    more if it asks again.
+  expected: >-
+    A read error is final: once reading has failed, every further call reports the failure and returns no packet. The
+    packets before the damaged block are returned as before.
+  cases:
+    - "test_read.py::test_read_after_end[generated/bitflips/*_trailing_length_*.pcapng]"
