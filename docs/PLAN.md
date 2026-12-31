@@ -14,7 +14,7 @@ Build a conformance suite, before writing any new code, that proves a C++14 rewr
 
 **The input space is the whole pcapng format.** Reading or appending a file runs the generic block and option parser in `light_pcapng.c` on whatever the file contains. Coverage is therefore defined by pcapng content, not by the API.
 
-**Out of scope.** Code that the 11 functions can't reach is neither tested nor ported. A static call-graph check found 38 such functions (422 of 1257 lines):
+**Out of scope.** Code that the 11 functions can't reach is neither tested nor ported. A static call-graph check found 38 such functions, about a third of the lines:
 
 - LightPcapNg's other API, which loads a whole file into memory: `light_io.c`, `light_pcapng_cont.c`, and `light_read_from_memory`, `light_pcapng_to_memory`, `light_iterate`, `light_get_block`, `light_get_size` and `light_size`, plus their helpers in `light_internal.c`;
 - analysis tools: flow (`light_ip_flow`), subcapture, histogram, `light_pcapng_validate`, `light_pcapng_to_string`, and `light_advanced.c`;
@@ -83,11 +83,17 @@ Blocks are dispatched in `parse_by_block_type()` (`light_pcapng.c:116`). It has 
 
 Measure branch coverage on both implementations. On legacy, it shows the corpus is complete. On the new code, it flags branches the rewrite added that the spec-driven cases don't reach yet.
 
-Coverage of the reachable legacy functions now, with all of M2: 95.6% of lines (798 of 835) and 75.1% of branches (301 of 401), measured with zstd. The build without zstd covers 5 more lines (the `light_compression.c` fallbacks). What's left:
+Coverage of the reachable legacy functions, from the CI coverage job (GCC, zstd on) with legacy at PcapPlusPlus `a0b65578`: 94.4% of lines (623 of 660) and 76.7% of branches (283 of 369). Without zstd it's 88.0% of lines (507 of 576) and 72.4% of branches (234 of 323), and that build covers no line the zstd build misses. The 37 lines left:
 
-- **8 lines** in `light_pcapng_open_write()`'s loop over interfaces already in the file info, which PcapPlusPlus never fills (see Open questions);
-- **about 23 lines that no input reaches:** branches of `light_get_block_info()` no caller uses, `light_add_option()`'s invalid-argument and "not a section header" paths, `light_open()`'s `"wb"` mode, null checks in context cleanup;
-- **branches that no input reaches,** mostly the second half of `light_read_record()`'s `bytesRead != size || (bytesRead == EOF && feof(...))` checks (short-circuited either way), null-argument checks, and `sizeof` comparisons that are constant on a platform.
+- **5 lines** in `light_pcapng_open_write()`'s loop over interfaces already in the file info, which PcapPlusPlus never fills (see the decision log);
+- **23 lines that no input reaches:**
+  - 8 for failed allocations and missing block bodies in `light_pcapng_to_file_stream()`, 7 of them added upstream since the first sync;
+  - 8 in `light_get_block_info()`, for arguments no caller passes;
+  - 3 in `light_add_option()`: copying the option, a block that isn't a section header, and a known section length, which the writer never sets;
+  - 3 for `light_open()`'s `"wb"` mode, and 1 for writing to a handle with no open file;
+- **9 lines the optimized build misreports:** 6 belong to unreachable functions that `gcovr.cfg` excludes, and 3 do run.
+
+The branches left are mostly null-argument and failed-allocation checks, null checks in context cleanup, function pointers that are always set in a zstd build, and `switch` cases no caller uses.
 
 ### Axis 3: real-world corpus
 
@@ -370,7 +376,7 @@ Moved out of M2: every spec block type and option code in every variant, and the
 
 - [x] Coverage job: gcovr over the reachable legacy code, uploaded to Codecov on every PR
 - [x] Second coverage upload from a build without zstd, for the `light_compression.c` fallbacks
-- [x] Every reachable line and branch covered or listed with a reason: 95.6% of lines and 75.1% of branches; the remaining gap, listed under Axis 2, is accepted
+- [x] Every reachable line and branch covered or listed with a reason: 94.4% of lines and 76.7% of branches after the sync to `a0b65578`; the remaining gap, listed under Axis 2, is accepted
 - [x] Inputs where legacy crashes or hangs are recorded as `crash` and `hang` goldens
 - [x] ASan and UBSan job on legacy, as corpus hygiene (`PCAPNGPP_BUILD_SANITIZERS`, `--sanitizer-mode`)
 - [x] One-time triage of legacy's sanitizer reports: ASan and UBSan report nothing beyond the triaged `memcpy(dst, NULL, 0)` pattern, which has no visible behavior. Leaks don't change a dump, so they aren't divergences; the M4 LSan gate covers them.
