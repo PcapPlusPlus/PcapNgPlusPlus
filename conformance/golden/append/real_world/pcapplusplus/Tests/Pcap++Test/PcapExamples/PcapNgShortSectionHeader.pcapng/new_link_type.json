@@ -1,0 +1,19 @@
+{
+  "formatVersion": 1,
+  "operation": "append",
+  "opened": false,
+  "fileInfo": null,
+  "file": {
+    "compressed": false,
+    "size": 12,
+    "sha256": "b7be6d8354c989dd9ae4ec10039a435fde87c1ed9a0d938b42f523ffb6d4d5c0"
+  },
+  "reread": {
+    "readAllInterfaces": false,
+    "opened": true,
+    "fileInfo": null,
+    "packetCount": 0,
+    "packets": [],
+    "interfacesAfterRead": null
+  }
+}

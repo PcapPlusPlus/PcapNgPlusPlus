@@ -6,14 +6,18 @@
   patch #2180), two reserved words, data and options.
 - An EPB's captured length is clamped to the space in the block (PcapPlusPlus patch #2180).
 
-Total lengths below 12, or larger than the file, aren't generated: legacy then computes a body length near 4 GB,
-and whether that allocation succeeds differs between platforms.
+- A block too short for its type's fixed fields, or for the 12 bytes of framing, ends reading (PcapPlusPlus patch
+  #2414).
+
+Total lengths far larger than the file aren't generated: whether legacy's allocation for the body succeeds differs
+between platforms.
 """
 
 import struct
 
 from .. import builder as b
 from .. import pcapng_spec as spec
+from ..legacy_model import MIN_BLOCK_LENGTH
 from . import case
 
 MICROS = 1_700_000_000 * 10**6
@@ -60,6 +64,32 @@ for _length in range(0, 4):
           f"(total length {12 + _length})", valid=False)
     def _short(length=_length):
         return around(b.raw_block(0x12345678, b.packet_data(length)))
+
+
+TOO_SHORT_BLOCK_NAMES = {
+    spec.SHB: "shb",
+    spec.IDB: "idb",
+    spec.EPB: "epb",
+    spec.SPB: "spb",
+    spec.LIGHT_CUSTOM_BLOCK: "light_custom",
+}
+
+for _type, _name in TOO_SHORT_BLOCK_NAMES.items():
+
+    @case(f"blocks/{_name}_too_short", f"A block of type {_type:#010x} and total length "
+          f"{MIN_BLOCK_LENGTH[_type] - 4}, 4 bytes short of its fixed fields", valid=False)
+    def _too_short(block_type=_type):
+        return around(b.raw_block(block_type, bytes(MIN_BLOCK_LENGTH[block_type] - 4 - 12)))
+
+
+for _length in (0, 8, 11):
+
+    @case(f"blocks/unknown_total_length_{_length}", f"An unknown block whose total length, {_length}, is less than "
+          f"its 12 bytes of framing", valid=False)
+    def _below_framing(length=_length):
+        block = b.raw_block(0x12345678)
+        block.total_length = length
+        return around(block)
 
 
 @case("blocks/unknown_large", "An unknown block with a 64 KB body", valid=False)

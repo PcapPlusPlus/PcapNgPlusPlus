@@ -1,0 +1,29 @@
+{
+  "formatVersion": 1,
+  "operation": "append",
+  "opened": false,
+  "fileInfo": null,
+  "file": {
+    "compressed": false,
+    "size": 64,
+    "sha256": "3221f858bfb47127fc8330f60cc5139c2107f9d491a2f807557d17a2d47539ef"
+  },
+  "reread": {
+    "readAllInterfaces": false,
+    "opened": true,
+    "fileInfo": {
+      "majorVersion": 1,
+      "minorVersion": 0,
+      "fileComment": null,
+      "hardwareDesc": null,
+      "osDesc": null,
+      "userAppDesc": null,
+      "interfaces": []
+    },
+    "packetCount": 0,
+    "packets": [],
+    "interfacesAfterRead": [
+      {"linkType":1,"ticksPerSecond":1000000}
+    ]
+  }
+}

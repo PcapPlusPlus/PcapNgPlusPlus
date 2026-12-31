@@ -49,11 +49,11 @@ The legacy parser treats options as generic type-length-value records and interp
 
 ### Axis 2: the code
 
-Blocks are dispatched in `parse_by_block_type()` (`light_pcapng.c:100`). It has explicit cases for SHB, IDB, EPB, SPB and the LightPcapNg-specific custom block `0xB16B00B5`. Every other block type falls to `default`, which allocates memory and copies the body as raw bytes. Each behavior below needs targeted inputs, and each will be either kept on purpose or listed as a known divergence.
+Blocks are dispatched in `parse_by_block_type()` (`light_pcapng.c:116`). It has explicit cases for SHB, IDB, EPB, SPB and the LightPcapNg-specific custom block `0xB16B00B5`. Every other block type falls to `default`, which allocates memory and copies the body as raw bytes. Each behavior below needs targeted inputs, and each will be either kept on purpose or listed as a known divergence.
 
 | Behavior | Where | Inputs | Status |
 | --- | --- | --- | --- |
-| SHB byte-order magic never checked (TODO in source) | `light_pcapng.c:112` | Big-endian files | Covered: `sections/big_endian`, `sections/little_then_big_endian` ([#18](https://github.com/PcapPlusPlus/PcapNgPlusPlus/issues/18)) |
+| SHB byte-order magic never checked (TODO in source) | `light_pcapng.c:129` | Big-endian files | Covered: `sections/big_endian`, `sections/little_then_big_endian` ([#18](https://github.com/PcapPlusPlus/PcapNgPlusPlus/issues/18)) |
 | Options parsed recursively, one stack frame each | `__parse_options` | 10k–100k tiny options; reduced `ulimit -s` | Covered: `options/many` (2000 options); a reduced `ulimit -s` is left for the sanitizer job |
 | `if_tsresol`: below 128 is 10^n, 128 and above is 2^(n−128), in a `uint32_t` | `light_pcapng_ext.c:158` | 0, 6, 9, 10, 19, 20, 127, 128, 159, 160, 255, zero-length option | Covered: `idb/tsresol_*` and `timestamps/tsresol_*` (0 to 255), zero-length and 2-byte options ([#20](https://github.com/PcapPlusPlus/PcapNgPlusPlus/issues/20)) |
 | Timestamp seconds of 0 or above `MAXIMUM_PACKET_SECONDS_VALUE` zeroed | `light_get_next_packet` | Each boundary, at each resolution | Covered: `timestamps/boundaries_*` at five resolutions, `write/timestamps/` |
@@ -63,7 +63,8 @@ Blocks are dispatched in `parse_by_block_type()` (`light_pcapng.c:100`). It has 
 | Second SHB does not reset the interface list (verified: a later section's packets on its interface 0 get the first section's interface 0, so the wrong link type) | `light_get_next_packet` | Two- and three-section files | Covered: `sections/two`, `three`, `second_without_idb` ([#17](https://github.com/PcapPlusPlus/PcapNgPlusPlus/issues/17)) |
 | EPB and SPB captured length clamped (PcapPlusPlus patches #2180, #2320) | Parse and read paths | Captured length = original length, captured length larger than the block | Covered: `blocks/epb_captured_beyond_block*`, `blocks/spb_original_beyond_block`, `SpbOverlongOriginalLength.pcapng` |
 | Option length validated against remaining space | `__parse_options` | Off by one in each direction, `max_len` ≤ 0 | Covered: `options/*_length_too_long`, `*_length_0xffff`, `*_unpadded`, bit flips in option lengths |
-| Raw copy of unknown blocks | `default` case | Block length 12, 13–15, not a multiple of 4, huge | Covered: `blocks/*` (lengths 12 to 15 and 64 KB); lengths below 12 or beyond the file are left out (not deterministic) |
+| Raw copy of unknown blocks | `default` case | Block length 12, 13–15, not a multiple of 4, huge | Covered: `blocks/*` (lengths 0 to 15 and 64 KB); lengths far beyond the file are left out (not deterministic) |
+| A block too short for its type's fixed fields, or for the framing, ends reading (PcapPlusPlus patch #2414) | `__min_block_length`, `light_read_record` | Each block type 4 bytes short of its minimum; unknown blocks of length 0, 8 and 11; bit flips that shrink a length | Covered: `blocks/*_too_short`, `blocks/unknown_total_length_*`, `bitflips/*_length_*`, PcapPlusPlus's `PcapNgShort*.pcapng` |
 | zstd I/O layer | `light_io.c`, zstd | Every block type compressed; frame boundary falling mid-block | Covered: `zstd/*` (raw frames, boundaries mid-record, larger than the decompression buffer, truncated) |
 | `read_all_interfaces` rewinds with `fseek()` on the raw file, which doesn't reset the zstd stream, so a compressed file yields no packets (found by the tool) | `light_pcapng_open_read`, `light_set_pos` | Every `.zst` case with `--all-interfaces` | Covered; recorded in the goldens ([#12](https://github.com/PcapPlusPlus/PcapNgPlusPlus/issues/12)) |
 | `assert()` aborts on malformed input in Debug builds only; Release reads through | `light_read_record` | Goldens from Release; non-pcapng and truncated inputs | Covered: goldens come from Release; truncation and bit flips give the malformed inputs |
@@ -76,7 +77,7 @@ Blocks are dispatched in `parse_by_block_type()` (`light_pcapng.c:100`). It has 
 | An uncompressed file whose name contains `.zst` hangs the reader: the zstd stream never ends (found by write cases) | `read_zstd_compressed` | `write/compression/level_0_zst_name`, `write/compression/level_negative` (recorded as hangs) | Covered; recorded in the goldens ([#14](https://github.com/PcapPlusPlus/PcapNgPlusPlus/issues/14)) |
 | Appending to a `.zst` file writes uncompressed blocks after the zstd stream, so the file can no longer be read; the reader hangs (found by append cases) | `light_pcapng_open_append`, `light_open` | `append/.../pcapng-example.pcapng.zst/packets` and `/new_link_type` (recorded as hangs) | Covered; recorded in the goldens ([#15](https://github.com/PcapPlusPlus/PcapNgPlusPlus/issues/15)) |
 | The writer calls `memcpy(dst, NULL, 0)` for a block or option list with nothing to copy: undefined behavior, harmless in practice since nothing is copied. GCC's UBSan reports it through glibc's `__nonnull` declarations (found by the sanitizer job) | `__get_option_size`, `light_pcapng_to_file_stream` | Every write and append case; the legacy sanitizer job turns off the `nonnull-attribute` check for it | Triaged |
-| Legacy doesn't check `calloc()` for a block body. A garbage length (for example after a damaged block) asks for nearly 4 GB, and on 32-bit MSVC the failed allocation's null pointer goes to `fread()`, which aborts the process; elsewhere the read fails cleanly (found by CI) | `light_read_record` | Bit flips in the SHB, IDB and EPB lengths; left out of the corpus because the result differs between platforms (see `generator/legacy_model.py`), for the sanitizer job | Excluded ([#16](https://github.com/PcapPlusPlus/PcapNgPlusPlus/issues/16)) |
+| Legacy doesn't check `calloc()` for a block body. A garbage length (for example after a damaged block) asks for nearly 4 GB, and on 32-bit MSVC the failed allocation's null pointer goes to `fread()`, which aborts the process; elsewhere the read fails cleanly (found by CI) | `light_read_record` | Lengths far larger than the file; left out of the corpus because the result differs between platforms (see `generator/legacy_model.py`), for the sanitizer job. Lengths too short for the block type no longer reach it | Excluded ([#16](https://github.com/PcapPlusPlus/PcapNgPlusPlus/issues/16)) |
 | With `read_all_interfaces`, a `.zst` file larger than the decompression buffer hangs instead of returning no packets: the same rewind bug (found by the generator) | `light_pcapng_open_read`, `read_zstd_compressed` | `generated/zstd/large.pcapng.zst` in `all_interfaces` mode (recorded as a hang) | Covered; recorded in the goldens ([#12](https://github.com/PcapPlusPlus/PcapNgPlusPlus/issues/12)) |
 
 Measure branch coverage on both implementations. On legacy, it shows the corpus is complete. On the new code, it flags branches the rewrite added that the spec-driven cases don't reach yet.
@@ -89,7 +90,7 @@ Coverage of the reachable legacy functions now, with all of M2: 95.6% of lines (
 
 ### Axis 3: real-world corpus
 
-PcapPlusPlus's 23 `.pcapng`/`.zst` test files are in `corpus/real_world/pcapplusplus/` (Unlicense). Still to import, checking each license before committing:
+PcapPlusPlus's 26 `.pcapng`/`.zst` test files are in `corpus/real_world/pcapplusplus/` (Unlicense). Still to import, checking each license before committing:
 
 - Wireshark's test captures
 - libpcap's pcapng test files
@@ -101,11 +102,12 @@ These files are also seeds for the fuzzer.
 
 Write and append cases are JSON scripts; the format is in `conformance/README.md`.
 
-- **Write (56 cases in `cases/write/`):**
+- **Write (57 cases in `cases/write/`):**
   - every `light_create_file_info` field: null, empty, long, non-ASCII, an embedded NUL, and lengths up to 70000;
   - packet data lengths, packet comments, link types (including more than 32), timestamps (including beyond year 2554, and negative), flushes and each compression level;
   - an open failure.
-- **Append (70 cases):** 3 scripts in `cases/append/` run against a copy of every corpus file, plus a missing file. Opening a file for append parses it first, so this also runs the parser over the whole read corpus.
+- **Compression level:** a test that higher levels write smaller files, since the dump leaves out compressed sizes.
+- **Append (94 cases):** 3 scripts in `cases/append/` run against a copy of every corpus file and against 5 files the backend has just written, plus a missing file. Opening a file for append parses it first, so this also runs the parser over the whole read corpus.
 
 Each case's dump covers whether the open succeeded, the output's size and sha256 (uncompressed files only), and a read of the result.
 
@@ -150,10 +152,10 @@ conformance/
 │   └── metamorphic.py      # base and variant files for test_metamorphic
 ├── corpus/
 │   ├── real_world/
-│   │   └── pcapplusplus/   # PcapPlusPlus's 23 test files, at their PcapPlusPlus paths
+│   │   └── pcapplusplus/   # PcapPlusPlus's 26 test files, at their PcapPlusPlus paths
 │   └── regressions/        # (planned) from fuzzing and GitHub issues, committed
 ├── cases/
-│   ├── write/              # 56 write scripts
+│   ├── write/              # 57 write scripts
 │   └── append/             # 3 append scripts, each run on every corpus file
 ├── golden/                 # legacy dumps, committed, regenerated with --regen-golden
 │   ├── read/               # <case ID>/<mode>.json
@@ -472,3 +474,4 @@ Moved out of M2: every spec block type and option code in every variant, and the
 | 2026-11-29 | Packet comments are a `StringView` of our own, `std::string_view` after a move past C++14 | No allocation per commented packet, without a dependency |
 | 2026-11-29 | Unit tests use Catch2 v3, with its amalgamated files kept in `tests/third_party/catch2/` | Simpler than GoogleTest, and still C++14; vendored like nlohmann/json |
 | 2026-11-29 | File paths are UTF-8 in phase 1, falling back to the ANSI code page on Windows when a path isn't valid UTF-8 | Small and local to the file I/O, and nothing that works with legacy breaks |
+| 2026-12-31 | Blocks too short for their type's fixed fields, and lengths below 12, are now generated; only lengths far beyond the file are still left out | PcapPlusPlus patch #2414, synced from `a0b65578`, makes legacy reject them, so its result is the same on every platform |

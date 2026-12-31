@@ -1,0 +1,9 @@
+{
+  "description": "Compressed, with a .zstd extension instead of .zst; the reader decompresses it too",
+  "compressionLevel": 5,
+  "fileName": "out.pcapng.zstd",
+  "steps": [
+    {"packet": {"data": {"length": 200}, "timestampSec": 1700000000, "comment": "first"}},
+    {"packet": {"data": {"length": 200}, "timestampSec": 1700000001}}
+  ]
+}

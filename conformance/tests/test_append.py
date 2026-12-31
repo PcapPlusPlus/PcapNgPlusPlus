@@ -7,12 +7,14 @@ goldens. The dump covers whether the open succeeded, the file info it found, the
 and a read of the file afterwards.
 """
 
+import json
 import shutil
 
 import pytest
 
 from conftest import (
     GOLDEN_DIR,
+    WRITE_CASES_DIR,
     append_scripts,
     case_timeout,
     check_no_stale_goldens,
@@ -24,6 +26,16 @@ from conftest import (
 )
 
 APPEND_GOLDEN_DIR = GOLDEN_DIR / "append"
+
+# Write scripts whose output is then appended to, as PcapPlusPlus does with files it wrote itself
+WRITTEN_FILE_CASES = [
+    "comments/mixed",
+    "fileinfo/all_strings",
+    "fileinfo/default_no_packets",
+    "packets/link_types_33",
+    "packets/link_types_mixed",
+]
+
 MISSING_FILE_SCRIPT = "packets"
 MISSING_FILE_GOLDEN = APPEND_GOLDEN_DIR / "missing_file.json"
 
@@ -54,6 +66,33 @@ def test_append(case_id, path, script_name, script, tool, backend, regen_golden,
     compare_with_golden(golden, actual, crash, regen_golden, request, backend)
 
 
+def written_golden_path(write_case, script_name):
+    return golden_path(f"written/{write_case}", script_name)
+
+
+def append_to_written_cases():
+    return [
+        pytest.param(write_case, name, script, id=f"{write_case}/{name}")
+        for write_case in WRITTEN_FILE_CASES
+        for name, script in append_scripts()
+    ]
+
+
+@pytest.mark.parametrize("write_case, script_name, script", append_to_written_cases())
+def test_append_to_written_file(write_case, script_name, script, tool, backend, regen_golden, request, tmp_path):
+    """Append to a file the same backend has just written."""
+    write_script = WRITE_CASES_DIR / f"{write_case}.json"
+    golden = written_golden_path(write_case, script_name)
+    timestamps = script_timestamps(write_script) + script_timestamps(script)
+    expect_failure_if_timestamps_overflow(request, tool, golden, regen_golden, timestamps)
+
+    _, crash = tool.write(backend, write_script, tmp_path)
+    assert crash is None, crash
+    target = tmp_path / json.loads(write_script.read_text()).get("fileName", "out.pcapng")
+    actual, crash = tool.append(backend, script, target, case_timeout(golden, regen_golden))
+    compare_with_golden(golden, actual, crash, regen_golden, request, backend)
+
+
 def test_append_to_missing_file(tool, backend, regen_golden, tmp_path, request):
     """light_pcapng_open_append() on a file that doesn't exist."""
     script = dict(append_scripts())[MISSING_FILE_SCRIPT]
@@ -64,5 +103,6 @@ def test_append_to_missing_file(tool, backend, regen_golden, tmp_path, request):
 def test_no_stale_append_goldens(regen_golden):
     """Every append golden belongs to a case. With --regen-golden, stale ones are deleted instead."""
     expected = {golden_path(case_id, name) for case_id, _ in committed_corpus_cases() for name, _ in append_scripts()}
+    expected |= {written_golden_path(case, name) for case in WRITTEN_FILE_CASES for name, _ in append_scripts()}
     expected.add(MISSING_FILE_GOLDEN)
     check_no_stale_goldens(APPEND_GOLDEN_DIR, expected, regen_golden)

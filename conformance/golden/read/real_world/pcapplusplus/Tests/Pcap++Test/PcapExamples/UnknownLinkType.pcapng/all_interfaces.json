@@ -1,0 +1,25 @@
+{
+  "formatVersion": 1,
+  "operation": "read",
+  "readAllInterfaces": true,
+  "opened": true,
+  "fileInfo": {
+    "majorVersion": 1,
+    "minorVersion": 0,
+    "fileComment": null,
+    "hardwareDesc": null,
+    "osDesc": null,
+    "userAppDesc": null,
+    "interfaces": [
+      {"linkType":65281,"ticksPerSecond":1000000}
+    ]
+  },
+  "packetCount": 1,
+  "packets": [
+    {"interfaceId":0,"linkType":65281,"timestampSec":1797313947,"timestampNsec":529854000,"capturedLength":14,"originalLength":14,"comment":null,"data":"0200000000020200000000010000"}
+  ],
+  "interfacesAfterRead": [
+    {"linkType":65281,"ticksPerSecond":1000000},
+    {"linkType":65281,"ticksPerSecond":1000000}
+  ]
+}
