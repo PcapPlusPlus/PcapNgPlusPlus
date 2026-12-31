@@ -64,6 +64,7 @@ Blocks are dispatched in `parse_by_block_type()` (`light_pcapng.c:116`). It has 
 | EPB and SPB captured length clamped (PcapPlusPlus patches #2180, #2320) | Parse and read paths | Captured length = original length, captured length larger than the block | Covered: `blocks/epb_captured_beyond_block*`, `blocks/spb_original_beyond_block`, `SpbOverlongOriginalLength.pcapng` |
 | Option length validated against remaining space | `__parse_options` | Off by one in each direction, `max_len` ≤ 0 | Covered: `options/*_length_too_long`, `*_length_0xffff`, `*_unpadded`, bit flips in option lengths |
 | Raw copy of unknown blocks | `default` case | Block length 12, 13–15, not a multiple of 4, huge | Covered: `blocks/*` (lengths 0 to 15 and 64 KB); lengths far beyond the file are left out (not deterministic) |
+| After a damaged block, reading reports the end, but the next call carries on after the block and can return more packets | `light_read_record`, `light_get_next_packet` | More reads after the end, on complete, truncated and damaged files | Covered: `test_read_after_end`. Whether the new code does the same is to be decided |
 | A block too short for its type's fixed fields, or for the framing, ends reading (PcapPlusPlus patch #2414) | `__min_block_length`, `light_read_record` | Each block type 4 bytes short of its minimum; unknown blocks of length 0, 8 and 11; bit flips that shrink a length | Covered: `blocks/*_too_short`, `blocks/unknown_total_length_*`, `bitflips/*_length_*`, PcapPlusPlus's `PcapNgShort*.pcapng` |
 | zstd I/O layer | `light_io.c`, zstd | Every block type compressed; frame boundary falling mid-block | Covered: `zstd/*` (raw frames, boundaries mid-record, larger than the decompression buffer, truncated) |
 | `read_all_interfaces` rewinds with `fseek()` on the raw file, which doesn't reset the zstd stream, so a compressed file yields no packets (found by the tool) | `light_pcapng_open_read`, `light_set_pos` | Every `.zst` case with `--all-interfaces` | Covered; recorded in the goldens ([#12](https://github.com/PcapPlusPlus/PcapNgPlusPlus/issues/12)) |
@@ -102,10 +103,11 @@ These files are also seeds for the fuzzer.
 
 Write and append cases are JSON scripts; the format is in `conformance/README.md`.
 
-- **Write (57 cases in `cases/write/`):**
+- **Write (58 cases in `cases/write/`):**
   - every `light_create_file_info` field: null, empty, long, non-ASCII, an embedded NUL, and lengths up to 70000;
   - packet data lengths, packet comments, link types (including more than 32), timestamps (including beyond year 2554, and negative), flushes and each compression level;
   - an open failure.
+- **Flush:** the file's size on disk is recorded right after a flush, before closing, for write and append.
 - **Compression level:** a test that higher levels write smaller files, since the dump leaves out compressed sizes.
 - **Append (94 cases):** 3 scripts in `cases/append/` run against a copy of every corpus file and against 5 files the backend has just written, plus a missing file. Opening a file for append parses it first, so this also runs the parser over the whole read corpus.
 
@@ -155,7 +157,7 @@ conformance/
 │   │   └── pcapplusplus/   # PcapPlusPlus's 26 test files, at their PcapPlusPlus paths
 │   └── regressions/        # (planned) from fuzzing and GitHub issues, committed
 ├── cases/
-│   ├── write/              # 57 write scripts
+│   ├── write/              # 58 write scripts
 │   └── append/             # 3 append scripts, each run on every corpus file
 ├── golden/                 # legacy dumps, committed, regenerated with --regen-golden
 │   ├── read/               # <case ID>/<mode>.json

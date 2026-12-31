@@ -80,9 +80,17 @@ namespace pcpp
 				}
 				return packet;
 			}
+
+			/// Reads the next packet into @p header and @p data; false if light_get_next_packet() returned 0
+			bool nextPacket(light_pcapng_t* handle, light_packet_header& header, const uint8_t*& data)
+			{
+				std::memset(&header, UnwrittenFieldPattern, sizeof(header));
+				data = nullptr;
+				return light_get_next_packet(handle, &header, &data) != 0;
+			}
 		}  // namespace
 
-		ReadResult LegacyBackend::read(const std::string& path, bool readAllInterfaces)
+		ReadResult LegacyBackend::read(const std::string& path, bool readAllInterfaces, uint32_t readsAfterEnd)
 		{
 			ReadResult result;
 			result.readAllInterfaces = readAllInterfaces;
@@ -101,15 +109,10 @@ namespace pcpp
 				result.fileInfo = toFileInfo(*info);
 			}
 
-			while (true)
+			light_packet_header header;
+			const uint8_t* data = nullptr;
+			while (nextPacket(handle.get(), header, data))
 			{
-				light_packet_header header;
-				std::memset(&header, UnwrittenFieldPattern, sizeof(header));
-				const uint8_t* data = nullptr;
-				if (light_get_next_packet(handle.get(), &header, &data) == 0)
-				{
-					break;
-				}
 				result.packets.push_back(toPacketRecord(header, data));
 			}
 
@@ -118,6 +121,15 @@ namespace pcpp
 			if (info != nullptr)
 			{
 				result.interfacesAfterRead = toInterfaces(*info);
+			}
+
+			result.readsAfterEnd = readsAfterEnd;
+			for (uint32_t i = 0; i < readsAfterEnd; ++i)
+			{
+				if (nextPacket(handle.get(), header, data))
+				{
+					result.packetsAfterEnd.push_back(toPacketRecord(header, data));
+				}
 			}
 
 			return result;
@@ -154,19 +166,27 @@ namespace pcpp
 				light_write_packet(handle, &header, packet.data.data());
 			}
 
-			void runSteps(light_pcapng_t* handle, const std::vector<WriteStep>& steps)
+			/// Runs @p steps on @p handle, which writes to @p path. Returns the size at each RecordFileSize step.
+			std::vector<uint64_t> runSteps(light_pcapng_t* handle, const std::string& path,
+			                               const std::vector<WriteStep>& steps)
 			{
+				std::vector<uint64_t> recordedFileSizes;
 				for (const WriteStep& step : steps)
 				{
-					if (step.kind == WriteStep::Kind::Flush)
+					switch (step.kind)
 					{
-						light_pcapng_flush(handle);
-					}
-					else
-					{
+					case WriteStep::Kind::Packet:
 						writePacket(handle, step.packet);
+						break;
+					case WriteStep::Kind::Flush:
+						light_pcapng_flush(handle);
+						break;
+					case WriteStep::Kind::RecordFileSize:
+						recordedFileSizes.push_back(fileSizeOnDisk(path));
+						break;
 					}
 				}
+				return recordedFileSizes;
 			}
 		}  // namespace
 
@@ -188,7 +208,7 @@ namespace pcpp
 				return result;
 			}
 			result.opened = true;
-			runSteps(handle.get(), script.steps);
+			result.recordedFileSizes = runSteps(handle.get(), path, script.steps);
 			return result;
 		}
 
@@ -210,7 +230,7 @@ namespace pcpp
 				result.fileInfo = toFileInfo(*info);
 			}
 
-			runSteps(handle.get(), script.steps);
+			result.recordedFileSizes = runSteps(handle.get(), path, script.steps);
 			return result;
 		}
 	}  // namespace conformance

@@ -1,0 +1,14 @@
+{
+  "description": "The file's size on disk after each flush: everything written so far must be there before the file is closed",
+  "steps": [
+    {"flush": true},
+    {"recordFileSize": true},
+    {"packet": {"data": {"length": 60}, "timestampSec": 1700000000}},
+    {"flush": true},
+    {"recordFileSize": true},
+    {"packet": {"data": {"length": 9000}, "timestampSec": 1700000001, "comment": "jumbo"}},
+    {"packet": {"data": {"length": 60}, "timestampSec": 1700000002}},
+    {"flush": true},
+    {"recordFileSize": true}
+  ]
+}

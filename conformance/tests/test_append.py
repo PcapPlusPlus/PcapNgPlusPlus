@@ -93,6 +93,21 @@ def test_append_to_written_file(write_case, script_name, script, tool, backend, 
     compare_with_golden(golden, actual, crash, regen_golden, request, backend)
 
 
+def test_flush_while_appending_reaches_disk(tool, backend, tmp_path):
+    """After a flush, everything appended is on disk before the file is closed. For writing, the golden of
+    flush/reaches_disk checks this."""
+    _, crash = tool.write(backend, WRITE_CASES_DIR / "fileinfo" / "default_one_packet.json", tmp_path)
+    assert crash is None, crash
+    script = tmp_path / "script.json"
+    steps = [{"packet": {"data": {"length": 60}, "timestampSec": 1700000000}}, {"flush": True}, {"recordFileSize": True}]
+    script.write_text(json.dumps({"steps": steps}))
+    dump, crash = tool.append(backend, script, tmp_path / "out.pcapng")
+    assert crash is None, crash
+    result = json.loads(dump)
+    assert result["reread"]["packetCount"] == 2
+    assert result["recordedFileSizes"] == [result["file"]["size"]]
+
+
 def test_append_to_missing_file(tool, backend, regen_golden, tmp_path, request):
     """light_pcapng_open_append() on a file that doesn't exist."""
     script = dict(append_scripts())[MISSING_FILE_SCRIPT]
