@@ -105,6 +105,16 @@ namespace pcpp
 				return json;
 			}
 
+			Json packetsToJson(const std::vector<PacketRecord>& packets)
+			{
+				Json array = Json::array();
+				for (const PacketRecord& packet : packets)
+				{
+					array.push_back(packetToJson(packet));
+				}
+				return array;
+			}
+
 			std::string compact(const Json& value)
 			{
 				return value.dump(-1, ' ', true);
@@ -156,16 +166,16 @@ namespace pcpp
 				json["opened"] = result.opened;
 				json["fileInfo"] = result.hasFileInfo ? fileInfoToJson(result.fileInfo) : Json(nullptr);
 				json["packetCount"] = result.packets.size();
-
-				Json packets = Json::array();
-				for (const PacketRecord& packet : result.packets)
-				{
-					packets.push_back(packetToJson(packet));
-				}
-				json["packets"] = std::move(packets);
+				json["packets"] = packetsToJson(result.packets);
 
 				json["interfacesAfterRead"] =
 				    result.hasFileInfo ? interfacesToJson(result.interfacesAfterRead) : Json(nullptr);
+
+				if (result.readsAfterEnd > 0)
+				{
+					json["readsAfterEnd"] = result.readsAfterEnd;
+					json["packetsAfterEnd"] = packetsToJson(result.packetsAfterEnd);
+				}
 			}
 
 			std::string render(const Json& json)
@@ -203,6 +213,15 @@ namespace pcpp
 				return json;
 			}
 
+			/// Only scripts with a recordFileSize step get this field
+			void addRecordedFileSizes(Json& json, const std::vector<uint64_t>& sizes)
+			{
+				if (!sizes.empty())
+				{
+					json["recordedFileSizes"] = sizes;
+				}
+			}
+
 			Json rereadToJson(const ReadResult* reread)
 			{
 				if (reread == nullptr)
@@ -222,6 +241,7 @@ namespace pcpp
 			json["operation"] = "append";
 			json["opened"] = result.opened;
 			json["fileInfo"] = result.hasFileInfo ? fileInfoToJson(result.fileInfo) : Json(nullptr);
+			addRecordedFileSizes(json, result.recordedFileSizes);
 			json["file"] = writtenFileToJson(file);
 			json["reread"] = rereadToJson(reread);
 			return render(json);
@@ -233,6 +253,7 @@ namespace pcpp
 			json["formatVersion"] = DumpFormatVersion;
 			json["operation"] = "write";
 			json["opened"] = result.opened;
+			addRecordedFileSizes(json, result.recordedFileSizes);
 			json["file"] = writtenFileToJson(file);
 			json["reread"] = rereadToJson(reread);
 			return render(json);

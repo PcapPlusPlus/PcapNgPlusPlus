@@ -68,6 +68,11 @@ namespace pcpp
 			/// The interface table after the last packet. It can grow while reading, because the read loop picks up
 			/// interface blocks that appear between packets.
 			std::vector<InterfaceRecord> interfacesAfterRead;
+
+			/// How many more times the reader was asked for a packet after it first reported the end
+			uint32_t readsAfterEnd = 0;
+			/// The packets those calls returned. A reader that stays at the end returns none.
+			std::vector<PacketRecord> packetsAfterEnd;
 		};
 
 		/// One packet a write script asks for, as PcapPlusPlus would pass it to light_write_packet().
@@ -83,13 +88,14 @@ namespace pcpp
 			std::vector<uint8_t> data;  ///< At least capturedLength bytes
 		};
 
-		/// One step of a write script: write a packet, or flush.
+		/// One step of a write script: write a packet, flush, or record the file's size on disk at that point.
 		struct WriteStep
 		{
 			enum class Kind
 			{
 				Packet,
-				Flush
+				Flush,
+				RecordFileSize
 			};
 			Kind kind = Kind::Packet;
 			PacketToWrite packet;
@@ -115,6 +121,9 @@ namespace pcpp
 		struct WriteResult
 		{
 			bool opened = false;  ///< False if light_pcapng_open_write() returned null
+
+			/// The file's size on disk at each RecordFileSize step, while it was still open for writing
+			std::vector<uint64_t> recordedFileSizes;
 		};
 
 		/// What to append: parsed from an append case's JSON file (see conformance/README.md).
@@ -132,7 +141,14 @@ namespace pcpp
 			/// Absent if the handle has none.
 			bool hasFileInfo = false;
 			FileInfo fileInfo;
+
+			/// The file's size on disk at each RecordFileSize step, while it was still open for appending
+			std::vector<uint64_t> recordedFileSizes;
 		};
+
+		/// The size of the file at @p path as another reader would see it now, or 0 if it can't be opened. Backends
+		/// call it for a RecordFileSize step.
+		uint64_t fileSizeOnDisk(const std::string& path);
 
 		/// A pcapng implementation under test.
 		class Backend
@@ -143,8 +159,9 @@ namespace pcpp
 			/// Opens @p path for reading, reads every packet, then closes it.
 			/// @param[in] path File to read.
 			/// @param[in] readAllInterfaces Passed to the open call; true scans the whole file for interfaces first.
+			/// @param[in] readsAfterEnd How many more times to ask for a packet after the reader first reports the end.
 			/// @return What the implementation exposed while doing so.
-			virtual ReadResult read(const std::string& path, bool readAllInterfaces) = 0;
+			virtual ReadResult read(const std::string& path, bool readAllInterfaces, uint32_t readsAfterEnd) = 0;
 
 			/// Creates @p path and runs @p script on it: open for writing, run each step, close.
 			/// @param[in] path File to write.

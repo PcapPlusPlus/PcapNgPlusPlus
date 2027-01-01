@@ -201,9 +201,15 @@ namespace pcpp
 					{
 						step.kind = WriteStep::Kind::Flush;
 					}
+					else if (stepJson.is_object() && stepJson.size() == 1 && stepJson.contains("recordFileSize") &&
+					         stepJson.at("recordFileSize") == true)
+					{
+						step.kind = WriteStep::Kind::RecordFileSize;
+					}
 					else
 					{
-						throw ScriptError(where + " must be {\"packet\": {...}} or {\"flush\": true}");
+						throw ScriptError(
+						    where + " must be {\"packet\": {...}}, {\"flush\": true} or {\"recordFileSize\": true}");
 					}
 					result.push_back(std::move(step));
 				}
@@ -262,6 +268,13 @@ namespace pcpp
 			}
 
 			script.steps = parseSteps(root);
+			if (script.compressionLevel > 0 &&
+			    std::any_of(script.steps.begin(), script.steps.end(),
+			                [](const WriteStep& step) { return step.kind == WriteStep::Kind::RecordFileSize; }))
+			{
+				throw ScriptError(
+				    "recordFileSize needs compressionLevel 0: a compressed size depends on the zstd version");
+			}
 
 			return script;
 		}

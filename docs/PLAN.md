@@ -14,7 +14,7 @@ Build a conformance suite, before writing any new code, that proves a C++14 rewr
 
 **The input space is the whole pcapng format.** Reading or appending a file runs the generic block and option parser in `light_pcapng.c` on whatever the file contains. Coverage is therefore defined by pcapng content, not by the API.
 
-**Out of scope.** Code that the 11 functions can't reach is neither tested nor ported. A static call-graph check found 38 such functions (422 of 1257 lines):
+**Out of scope.** Code that the 11 functions can't reach is neither tested nor ported. A static call-graph check found 38 such functions, about a third of the lines:
 
 - LightPcapNg's other API, which loads a whole file into memory: `light_io.c`, `light_pcapng_cont.c`, and `light_read_from_memory`, `light_pcapng_to_memory`, `light_iterate`, `light_get_block`, `light_get_size` and `light_size`, plus their helpers in `light_internal.c`;
 - analysis tools: flow (`light_ip_flow`), subcapture, histogram, `light_pcapng_validate`, `light_pcapng_to_string`, and `light_advanced.c`;
@@ -64,6 +64,7 @@ Blocks are dispatched in `parse_by_block_type()` (`light_pcapng.c:116`). It has 
 | EPB and SPB captured length clamped (PcapPlusPlus patches #2180, #2320) | Parse and read paths | Captured length = original length, captured length larger than the block | Covered: `blocks/epb_captured_beyond_block*`, `blocks/spb_original_beyond_block`, `SpbOverlongOriginalLength.pcapng` |
 | Option length validated against remaining space | `__parse_options` | Off by one in each direction, `max_len` ≤ 0 | Covered: `options/*_length_too_long`, `*_length_0xffff`, `*_unpadded`, bit flips in option lengths |
 | Raw copy of unknown blocks | `default` case | Block length 12, 13–15, not a multiple of 4, huge | Covered: `blocks/*` (lengths 0 to 15 and 64 KB); lengths far beyond the file are left out (not deterministic) |
+| After a damaged block, reading reports the end, but the next call carries on after the block and can return more packets | `light_read_record`, `light_get_next_packet` | More reads after the end, on complete, truncated and damaged files | Covered: `test_read_after_end`; recorded in the goldens ([#36](https://github.com/PcapPlusPlus/PcapNgPlusPlus/issues/36)) |
 | A block too short for its type's fixed fields, or for the framing, ends reading (PcapPlusPlus patch #2414) | `__min_block_length`, `light_read_record` | Each block type 4 bytes short of its minimum; unknown blocks of length 0, 8 and 11; bit flips that shrink a length | Covered: `blocks/*_too_short`, `blocks/unknown_total_length_*`, `bitflips/*_length_*`, PcapPlusPlus's `PcapNgShort*.pcapng` |
 | zstd I/O layer | `light_io.c`, zstd | Every block type compressed; frame boundary falling mid-block | Covered: `zstd/*` (raw frames, boundaries mid-record, larger than the decompression buffer, truncated) |
 | `read_all_interfaces` rewinds with `fseek()` on the raw file, which doesn't reset the zstd stream, so a compressed file yields no packets (found by the tool) | `light_pcapng_open_read`, `light_set_pos` | Every `.zst` case with `--all-interfaces` | Covered; recorded in the goldens ([#12](https://github.com/PcapPlusPlus/PcapNgPlusPlus/issues/12)) |
@@ -82,11 +83,17 @@ Blocks are dispatched in `parse_by_block_type()` (`light_pcapng.c:116`). It has 
 
 Measure branch coverage on both implementations. On legacy, it shows the corpus is complete. On the new code, it flags branches the rewrite added that the spec-driven cases don't reach yet.
 
-Coverage of the reachable legacy functions now, with all of M2: 95.6% of lines (798 of 835) and 75.1% of branches (301 of 401), measured with zstd. The build without zstd covers 5 more lines (the `light_compression.c` fallbacks). What's left:
+Coverage of the reachable legacy functions, from the CI coverage job (GCC, zstd on) with legacy at PcapPlusPlus `a0b65578`: 94.4% of lines (623 of 660) and 76.7% of branches (283 of 369). Without zstd it's 88.0% of lines (507 of 576) and 72.4% of branches (234 of 323), and that build covers no line the zstd build misses. The 37 lines left:
 
-- **8 lines** in `light_pcapng_open_write()`'s loop over interfaces already in the file info, which PcapPlusPlus never fills (see Open questions);
-- **about 23 lines that no input reaches:** branches of `light_get_block_info()` no caller uses, `light_add_option()`'s invalid-argument and "not a section header" paths, `light_open()`'s `"wb"` mode, null checks in context cleanup;
-- **branches that no input reaches,** mostly the second half of `light_read_record()`'s `bytesRead != size || (bytesRead == EOF && feof(...))` checks (short-circuited either way), null-argument checks, and `sizeof` comparisons that are constant on a platform.
+- **5 lines** in `light_pcapng_open_write()`'s loop over interfaces already in the file info, which PcapPlusPlus never fills (see the decision log);
+- **23 lines that no input reaches:**
+  - 8 for failed allocations and missing block bodies in `light_pcapng_to_file_stream()`, 7 of them added upstream since the first sync;
+  - 8 in `light_get_block_info()`, for arguments no caller passes;
+  - 3 in `light_add_option()`: copying the option, a block that isn't a section header, and a known section length, which the writer never sets;
+  - 3 for `light_open()`'s `"wb"` mode, and 1 for writing to a handle with no open file;
+- **9 lines the optimized build misreports:** 6 belong to unreachable functions that `gcovr.cfg` excludes, and 3 do run.
+
+The branches left are mostly null-argument and failed-allocation checks, null checks in context cleanup, function pointers that are always set in a zstd build, and `switch` cases no caller uses.
 
 ### Axis 3: real-world corpus
 
@@ -102,10 +109,11 @@ These files are also seeds for the fuzzer.
 
 Write and append cases are JSON scripts; the format is in `conformance/README.md`.
 
-- **Write (57 cases in `cases/write/`):**
+- **Write (58 cases in `cases/write/`):**
   - every `light_create_file_info` field: null, empty, long, non-ASCII, an embedded NUL, and lengths up to 70000;
   - packet data lengths, packet comments, link types (including more than 32), timestamps (including beyond year 2554, and negative), flushes and each compression level;
   - an open failure.
+- **Flush:** the file's size on disk is recorded right after a flush, before closing, for write and append.
 - **Compression level:** a test that higher levels write smaller files, since the dump leaves out compressed sizes.
 - **Append (94 cases):** 3 scripts in `cases/append/` run against a copy of every corpus file and against 5 files the backend has just written, plus a missing file. Opening a file for append parses it first, so this also runs the parser over the whole read corpus.
 
@@ -155,7 +163,7 @@ conformance/
 │   │   └── pcapplusplus/   # PcapPlusPlus's 26 test files, at their PcapPlusPlus paths
 │   └── regressions/        # (planned) from fuzzing and GitHub issues, committed
 ├── cases/
-│   ├── write/              # 57 write scripts
+│   ├── write/              # 58 write scripts
 │   └── append/             # 3 append scripts, each run on every corpus file
 ├── golden/                 # legacy dumps, committed, regenerated with --regen-golden
 │   ├── read/               # <case ID>/<mode>.json
@@ -368,13 +376,13 @@ Moved out of M2: every spec block type and option code in every variant, and the
 
 - [x] Coverage job: gcovr over the reachable legacy code, uploaded to Codecov on every PR
 - [x] Second coverage upload from a build without zstd, for the `light_compression.c` fallbacks
-- [x] Every reachable line and branch covered or listed with a reason: 95.6% of lines and 75.1% of branches; the remaining gap, listed under Axis 2, is accepted
+- [x] Every reachable line and branch covered or listed with a reason: 94.4% of lines and 76.7% of branches after the sync to `a0b65578`; the remaining gap, listed under Axis 2, is accepted
 - [x] Inputs where legacy crashes or hangs are recorded as `crash` and `hang` goldens
 - [x] ASan and UBSan job on legacy, as corpus hygiene (`PCAPNGPP_BUILD_SANITIZERS`, `--sanitizer-mode`)
 - [x] One-time triage of legacy's sanitizer reports: ASan and UBSan report nothing beyond the triaged `memcpy(dst, NULL, 0)` pattern, which has no visible behavior. Leaks don't change a dump, so they aren't divergences; the M4 LSan gate covers them.
 - [x] Benchmark harness (speed and peak memory) building and running on the 9 platforms (`bench/`, the `Benchmarks` workflow)
 - [ ] Legacy-against-legacy noise runs on each platform, and per-platform tolerances set from them (continuing during M4; doesn't block it)
-- [x] Known legacy bugs triaged into `divergences.yaml`: all 14 to fix, each with an issue (#12 to #22, #28 to #30). #22, the 32-bit `tv_sec` limit, was first a `keep`; it became a fix when the new code dropped the C API. #28 to #30 came from comparing legacy's timestamp handling with the spec.
+- [x] Known legacy bugs triaged into `divergences.yaml`: all 15 to fix, each with an issue (#12 to #22, #28 to #30, #36). #22, the 32-bit `tv_sec` limit, was first a `keep`; it became a fix when the new code dropped the C API. #28 to #30 came from comparing legacy's timestamp handling with the spec.
 
 ### M4: New implementation (phase 1)
 
@@ -475,3 +483,4 @@ Moved out of M2: every spec block type and option code in every variant, and the
 | 2026-11-29 | Unit tests use Catch2 v3, with its amalgamated files kept in `tests/third_party/catch2/` | Simpler than GoogleTest, and still C++14; vendored like nlohmann/json |
 | 2026-11-29 | File paths are UTF-8 in phase 1, falling back to the ANSI code page on Windows when a path isn't valid UTF-8 | Small and local to the file I/O, and nothing that works with legacy breaks |
 | 2026-12-31 | Blocks too short for their type's fixed fields, and lengths below 12, are now generated; only lengths far beyond the file are still left out | PcapPlusPlus patch #2414, synced from `a0b65578`, makes legacy reject them, so its result is the same on every platform |
+| 2026-12-31 | In the new code a read error is final: reading doesn't resume after a damaged block (#36) | Legacy reports the end, then returns more packets if asked again, which a caller can't expect |

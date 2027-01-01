@@ -1,0 +1,37 @@
+{
+  "formatVersion": 1,
+  "operation": "write",
+  "opened": true,
+  "recordedFileSizes": [
+    28,
+    152,
+    9292
+  ],
+  "file": {
+    "compressed": false,
+    "size": 9292,
+    "sha256": "a6259793c2b93c1e417c1dff421c61bd9b719558b614b209ade0b06f3346e19b"
+  },
+  "reread": {
+    "readAllInterfaces": false,
+    "opened": true,
+    "fileInfo": {
+      "majorVersion": 1,
+      "minorVersion": 0,
+      "fileComment": null,
+      "hardwareDesc": null,
+      "osDesc": null,
+      "userAppDesc": null,
+      "interfaces": []
+    },
+    "packetCount": 3,
+    "packets": [
+      {"interfaceId":0,"linkType":1,"timestampSec":1700000000,"timestampNsec":0,"capturedLength":60,"originalLength":60,"comment":null,"data":"000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b"},
+      {"interfaceId":0,"linkType":1,"timestampSec":1700000001,"timestampNsec":0,"capturedLength":9000,"originalLength":9000,"comment":"jumbo","dataSha256":"e20408c373c54abf78de6635c3cc3ec08023bf94b58a6020d80a9122e7c9ab17"},
+      {"interfaceId":0,"linkType":1,"timestampSec":1700000002,"timestampNsec":0,"capturedLength":60,"originalLength":60,"comment":null,"data":"000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b"}
+    ],
+    "interfacesAfterRead": [
+      {"linkType":1,"ticksPerSecond":1000000000}
+    ]
+  }
+}

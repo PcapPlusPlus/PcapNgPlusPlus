@@ -31,7 +31,7 @@ namespace
 
 	const char* const Usage =
 	    "Usage: pcapng-conformance-tool read [--backend <name>] [--all-interfaces]\n"
-	    "                               [--output <dump.json>] <file>\n"
+	    "                               [--reads-after-end <n>] [--output <dump.json>] <file>\n"
 	    "       pcapng-conformance-tool write [--backend <name>] --script <script.json> --output-dir <dir>\n"
 	    "                               [--output <dump.json>]\n"
 	    "       pcapng-conformance-tool append [--backend <name>] --script <script.json> --file <file>\n"
@@ -47,6 +47,7 @@ namespace
 	    "\n"
 	    "  --backend <name>      Backend to run: legacy\n"
 	    "  --all-interfaces      Open with read_all_interfaces set (PcapPlusPlus never sets it)\n"
+	    "  --reads-after-end <n> Ask for a packet n more times after the reader reports the end\n"
 	    "  --script <file>       The write or append script (see conformance/README.md)\n"
 	    "  --file <file>         The existing file to append to\n"
 	    "  --output-dir <dir>    Directory the write script's file is created in\n"
@@ -121,6 +122,46 @@ namespace
 		std::string outputDir;
 		std::string appendPath;
 		bool readAllInterfaces = false;
+		uint32_t readsAfterEnd = 0;
+	};
+
+	/// Parses a small non-negative decimal number
+	bool parseNumber(const std::string& text, uint32_t& number)
+	{
+		if (text.empty() || text.size() > 6 || text.find_first_not_of("0123456789") != std::string::npos)
+		{
+			return false;
+		}
+		number = static_cast<uint32_t>(std::stoul(text));
+		return true;
+	}
+
+	/// Examines a file the backend wrote, and reads it back the way PcapPlusPlus would, with the same backend
+	struct Examined
+	{
+		pcpp::conformance::WrittenFile file;
+		pcpp::conformance::ReadResult rereadResult;
+
+		Examined(pcpp::conformance::Backend& backend, const std::string& path, bool compressed)
+		{
+			std::string contents;
+			file.exists = readFile(path, contents);
+			if (!file.exists)
+			{
+				return;
+			}
+			file.compressed = compressed;
+			file.size = contents.size();
+			file.sha256 =
+			    pcpp::conformance::sha256Hex(reinterpret_cast<const uint8_t*>(contents.data()), contents.size());
+			rereadResult = backend.read(path, false, 0);
+		}
+
+		/// Null if there is no file
+		const pcpp::conformance::ReadResult* reread() const
+		{
+			return file.exists ? &rereadResult : nullptr;
+		}
 	};
 
 	int runRead(pcpp::conformance::Backend& backend, const Options& options)
@@ -129,7 +170,8 @@ namespace
 		{
 			return usageError("read needs an input file");
 		}
-		pcpp::conformance::ReadResult result = backend.read(options.inputPath, options.readAllInterfaces);
+		pcpp::conformance::ReadResult result =
+		    backend.read(options.inputPath, options.readAllInterfaces, options.readsAfterEnd);
 		return writeOutput(pcpp::conformance::dumpReadResult(result), options.outputPath);
 	}
 
@@ -158,25 +200,9 @@ namespace
 		const std::string path = options.outputDir + "/" + script.fileName;
 		pcpp::conformance::WriteResult result = backend.write(path, script);
 
-		pcpp::conformance::WrittenFile file;
-		std::string contents;
-		file.exists = readFile(path, contents);
-		if (file.exists)
-		{
-			// Without zstd, legacy ignores the compression level and writes a plain file
-			file.compressed = script.compressionLevel > 0 && hasZstd();
-			file.size = contents.size();
-			file.sha256 =
-			    pcpp::conformance::sha256Hex(reinterpret_cast<const uint8_t*>(contents.data()), contents.size());
-		}
-
-		// Read the file back the way PcapPlusPlus would, with the same backend
-		pcpp::conformance::ReadResult reread;
-		if (file.exists)
-		{
-			reread = backend.read(path, false);
-		}
-		return writeOutput(pcpp::conformance::dumpWriteResult(result, file, file.exists ? &reread : nullptr),
+		// Without zstd, legacy ignores the compression level and writes a plain file
+		const Examined written(backend, path, script.compressionLevel > 0 && hasZstd());
+		return writeOutput(pcpp::conformance::dumpWriteResult(result, written.file, written.reread()),
 		                   options.outputPath);
 	}
 
@@ -205,24 +231,11 @@ namespace
 		pcpp::conformance::AppendResult result = backend.append(options.appendPath, script);
 
 		// Append never compresses, so the bytes are compared even for a .zst file
-		pcpp::conformance::WrittenFile file;
-		std::string contents;
-		file.exists = readFile(options.appendPath, contents);
-		if (file.exists)
-		{
-			file.size = contents.size();
-			file.sha256 =
-			    pcpp::conformance::sha256Hex(reinterpret_cast<const uint8_t*>(contents.data()), contents.size());
-		}
-
-		pcpp::conformance::ReadResult reread;
-		if (file.exists)
-		{
-			reread = backend.read(options.appendPath, false);
-		}
-		return writeOutput(pcpp::conformance::dumpAppendResult(result, file, file.exists ? &reread : nullptr),
+		const Examined written(backend, options.appendPath, false);
+		return writeOutput(pcpp::conformance::dumpAppendResult(result, written.file, written.reread()),
 		                   options.outputPath);
 	}
+
 }  // namespace
 
 int main(int argc, char* argv[])
@@ -249,6 +262,7 @@ int main(int argc, char* argv[])
 	}
 
 	Options options;
+	std::string readsAfterEnd = "0";
 	for (int i = 2; i < argc; ++i)
 	{
 		std::string arg = argv[i];
@@ -272,6 +286,10 @@ int main(int argc, char* argv[])
 		else if (arg == "--file" && operation == "append")
 		{
 			value = &options.appendPath;
+		}
+		else if (arg == "--reads-after-end" && operation == "read")
+		{
+			value = &readsAfterEnd;
 		}
 
 		if (value != nullptr)
@@ -300,6 +318,10 @@ int main(int argc, char* argv[])
 		}
 	}
 
+	if (!parseNumber(readsAfterEnd, options.readsAfterEnd))
+	{
+		return usageError("--reads-after-end needs a number");
+	}
 	std::unique_ptr<pcpp::conformance::Backend> backend = pcpp::conformance::createBackend(options.backendName);
 	if (!backend)
 	{

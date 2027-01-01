@@ -44,6 +44,35 @@ def test_read(case_id, path, mode, tool, backend, regen_golden, request):
     compare_with_golden(golden, actual, crash, regen_golden, request, backend)
 
 
+# Files to keep reading after the end: complete, truncated and damaged ones. At a damaged block legacy reports the end,
+# but the next call carries on after the block, so it can return more packets.
+AFTER_END_CASES = [
+    "generated/bitflips/epb_trailing_length_bit_00.pcapng",
+    "generated/bitflips/idb_trailing_length_bit_05.pcapng",
+    "generated/epb/comment.pcapng",
+    "generated/truncation/at_100.pcapng",
+    "generated/zstd/one_frame.pcapng.zst",
+    "generated/zstd/truncated_frame.pcapng.zst",
+]
+READS_AFTER_END = 5
+
+
+def after_end_golden_path(case_id):
+    return READ_GOLDEN_DIR / "after_end" / f"{case_id}.json"
+
+
+@pytest.mark.parametrize("case_id", AFTER_END_CASES)
+def test_read_after_end(case_id, tool, backend, regen_golden, request):
+    """Ask for more packets after the reader has reported the end."""
+    if is_zstd_case(case_id) and not tool.info["zstd"]:
+        pytest.skip("tool built without zstd")
+    golden = after_end_golden_path(case_id)
+    expect_failure_if_timestamps_overflow(request, tool, golden, regen_golden)
+    args = ["--reads-after-end", str(READS_AFTER_END)]
+    actual, crash = tool.read(backend, dict(corpus_cases())[case_id], args, case_timeout(golden, regen_golden))
+    compare_with_golden(golden, actual, crash, regen_golden, request, backend)
+
+
 MISSING_FILE_NAMES = ["missing.pcapng", "missing.pcapng.zst"]
 
 
@@ -56,9 +85,9 @@ def test_read_missing_file(name, tool, backend, regen_golden, tmp_path, request)
     compare_with_golden(READ_GOLDEN_DIR / "missing" / f"{name}.json", actual, crash, regen_golden, request, backend)
 
 
-
 def test_no_stale_read_goldens(regen_golden):
     """Every read golden belongs to a corpus case. With --regen-golden, stale ones are deleted instead."""
     expected = {golden_path(case_id, mode) for case_id, _ in corpus_cases() for mode in READ_MODES}
     expected |= {READ_GOLDEN_DIR / "missing" / f"{name}.json" for name in MISSING_FILE_NAMES}
+    expected |= {after_end_golden_path(case_id) for case_id in AFTER_END_CASES}
     check_no_stale_goldens(READ_GOLDEN_DIR, expected, regen_golden)

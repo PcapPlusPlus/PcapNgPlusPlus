@@ -89,7 +89,7 @@ For a backend other than legacy, a test that `fix` entries cover is compared wit
 The tool runs one operation of one backend on one file and prints a canonical JSON dump of everything the backend exposed through the ext API. The pytest suite runs it once per case in a subprocess, so a crash or hang only fails that case.
 
 ```bash
-build/conformance/tool/pcapng-conformance-tool read [--backend legacy] [--all-interfaces] [--output dump.json] <file>
+build/conformance/tool/pcapng-conformance-tool read [--backend legacy] [--all-interfaces] [--reads-after-end <n>] [--output dump.json] <file>
 build/conformance/tool/pcapng-conformance-tool write [--backend legacy] --script <script.json> --output-dir <dir> [--output dump.json]
 build/conformance/tool/pcapng-conformance-tool append [--backend legacy] --script <script.json> --file <file> [--output dump.json]
 build/conformance/tool/pcapng-conformance-tool info
@@ -107,6 +107,7 @@ build/conformance/tool/pcapng-conformance-tool info
 
 - `--backend`: only `legacy` exists for now. `NewBackend` arrives in M4.
 - `--all-interfaces`: passes `read_all_interfaces = true` to `light_pcapng_open_read()`. PcapPlusPlus always passes false, but the flag is part of the API.
+- `--reads-after-end <n>`: calls `light_get_next_packet()` `n` more times after it first returns 0. `test_read_after_end` uses it on a few complete, truncated and damaged files; its goldens are `golden/read/after_end/<case ID>.json`.
 - Exit codes:
   - 0: a dump was produced. This includes files the backend couldn't open, because that is a result to compare.
   - 2: usage error.
@@ -170,6 +171,7 @@ For example, this is the dump of PcapPlusPlus's `Tests/Packet++Test/PacketExampl
 | `fileInfo` | `light_pcang_get_file_info()` right after opening, or null if the handle has none (for example, the file doesn't start with an SHB). `interfaces` lists `link_types` and `timestamp_ticks_per_second` for the first `interface_block_count` entries. |
 | `packets` | One entry per successful `light_get_next_packet()` call, until it returns 0. |
 | `interfacesAfterRead` | The file info's interface table after the last packet. It can differ from `fileInfo.interfaces`, because the read loop picks up interface blocks that appear between packets. |
+| `readsAfterEnd`, `packetsAfterEnd` | Only with `--reads-after-end`: the number of extra calls, and the packets they returned. Legacy can return packets here, because after a damaged block the next call carries on from where the reader stopped. |
 
 **Strings.** The file info strings and packet comments are raw bytes with a length, not C strings, and need not be valid UTF-8. The dump writes byte N as the code point U+00NN:
 
@@ -212,7 +214,7 @@ A write case is a JSON file in `cases/write/`. Unknown keys are an error, so a t
 | `fileInfo` | `"default"` for `light_create_default_file_info()`, or an object with `osDesc`, `hardwareDesc`, `userAppDesc` and `fileComment` for `light_create_file_info()`. A missing or `null` string is passed as a null pointer. | `"default"` |
 | `compressionLevel` | Passed to `light_pcapng_open_write()` | 0 |
 | `fileName` | The output file, relative to `--output-dir`. A name containing `.zst` is read back with decompression. | `out.pcapng`, or `out.pcapng.zst` if `compressionLevel` > 0 |
-| `steps` | `{"packet": {...}}` calls `light_write_packet()`; `{"flush": true}` calls `light_pcapng_flush()` | `[]` |
+| `steps` | `{"packet": {...}}` calls `light_write_packet()`; `{"flush": true}` calls `light_pcapng_flush()`; `{"recordFileSize": true}` records the file's size on disk while it's still open | `[]` |
 
 The packet header is filled the way PcapPlusPlus's `PcapNgFileWriterDevice::writePacket()` fills it. In particular, `comment_length` is the comment's length cast to `uint16_t`, and an empty comment is a null pointer.
 
@@ -227,6 +229,8 @@ The packet header is filled the way PcapPlusPlus's `PcapNgFileWriterDevice::writ
 | `comment` | The packet comment | null |
 
 Strings (file info and comments) use the dump's convention: code point U+00NN is byte NN, so `"\u00c3\u00a9"` is the UTF-8 bytes of `é`. For long values, use `{"repeat": "ab", "times": 1000}`.
+
+Put `recordFileSize` right after a `flush`: without one, the size depends on the platform's buffering. It's an error in a script that compresses, since a compressed size depends on the zstd version.
 
 ### Write dump
 
@@ -243,6 +247,7 @@ Strings (file info and comments) use the dump's convention: code point U+00NN is
 | Field | Meaning |
 | --- | --- |
 | `opened` | False if `light_pcapng_open_write()` returned null |
+| `recordedFileSizes` | Only if the script has `recordFileSize` steps: the size at each one |
 | `file` | Null if no file was created. For an uncompressed file: its size and sha256, so the bytes themselves are compared. For a compressed file, both are null: they depend on the zstd version, which differs between platforms, and `reread` still checks the content. `test_higher_compression_level_writes_smaller_file` checks that the level has an effect. |
 | `reread` | The written file read back with `light_pcapng_open_read()` in default mode, as PcapPlusPlus would; null if there is no file |
 

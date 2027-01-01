@@ -10,7 +10,7 @@ namespace pcpp
 		class LegacyBackend : public Backend
 		{
 		public:
-			ReadResult read(const std::string& path, bool readAllInterfaces) override;
+			ReadResult read(const std::string& path, bool readAllInterfaces, uint32_t readsAfterEnd) override;
 			WriteResult write(const std::string& path, const WriteScript& script) override;
 			AppendResult append(const std::string& path, const AppendScript& script) override;
 		};
