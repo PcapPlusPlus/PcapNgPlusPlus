@@ -6,17 +6,18 @@ This file is for AI coding agents (Claude Code, Codex, Copilot, etc.) and human 
 
 PcapNgPlusPlus is a C++14 rewrite of LightPcapNg, the C pcapng library that PcapPlusPlus uses today. The goal is a replacement with a modern C++14 API (no C interface) and the same behavior as LightPcapNg, except deliberate fixes, with no leaks and no memory or performance regressions. Phase 1 is feature parity with LightPcapNg; extensions come in phase 2.
 
-The repo holds three things:
+The repo holds four things:
 
 | Path | What | Rules |
 | --- | --- | --- |
 | `legacy/` | Copy of PcapPlusPlus's `3rdParty/LightPcapNg`, the reference implementation | **Read-only.** Only `scripts/sync-legacy.sh` changes it |
 | `src/`, `include/` | The new C++14 implementation | Normal development |
+| `tests/` | Unit tests of the new implementation's internal classes | Normal development; don't edit `tests/third_party/` |
 | `conformance/` | Generator, corpus, goldens, test tool, pytest suite | See "Conformance rules" below |
 
 The full plan, milestones, open questions and decision log are in [`docs/PLAN.md`](docs/PLAN.md). Read it before starting any milestone work. The architecture of the new code is in [`docs/DESIGN.md`](docs/DESIGN.md); read it before working on `src/` or `include/`.
 
-> The repo is at the start of milestone M4, the new implementation. `src/` and `include/` don't exist yet. When you add a directory, build command or test command, update this file in the same change.
+> The repo is at the start of milestone M4, the new implementation. `src/` and `include/` have only the first classes. When you add a directory, build command or test command, update this file in the same change.
 
 ## Conformance rules
 
@@ -38,7 +39,7 @@ Same as PcapPlusPlus:
 - **Namespace:** `pcpp::pcapng`, with internals in `pcpp::pcapng::internal`.
 - **Naming:** classes `PascalCase`, methods `camelCase`, members `m_PascalCase`.
 - **Header guards:** `#pragma once`.
-- **Formatting:** `clang-format` 19.1.6. Each part (`src/`/`include/`, `conformance/`, etc.) gets its own `.clang-format` when it needs one; there is no repo-wide config. Never reformat `legacy/`.
+- **Formatting:** `clang-format` 19.1.6. One `.clang-format` at the top of the repo, a copy of PcapPlusPlus's, covers all our code. Never reformat `legacy/`, which `.clang-format-ignore` excludes, or the `third_party/` folders, whose own `.clang-format` turns formatting off.
 - **Docs:** public API gets Doxygen `///` comments.
 - **Memory:** RAII; no raw `new`/`delete` without clear ownership. Classes that own memory define or delete copy operations.
 - **Python** (generator, pytest): standard library where possible; dependencies in `conformance/requirements.txt`.
@@ -50,12 +51,22 @@ cmake -S . -B build                      # add -DLIGHT_PCAPNG_ZSTD=ON for zstd s
 cmake --build build
 ```
 
-This builds two things:
+This builds four things:
 
 - **The legacy library**, `light_pcapng_legacy`, an alias of legacy's `light_pcapng` OBJECT library. It builds with PcapPlusPlus's own `legacy/CMakeLists.txt`, so its sources and flags match what PcapPlusPlus ships.
 - **The conformance tool**, `build/conformance/tool/pcapng-conformance-tool`. Its usage and the dump format are in [`conformance/README.md`](conformance/README.md).
+- **The new library**, `pcapngpp`, from `src/`.
+- **Its unit tests**, `build/tests/pcapngpp-unit-tests`. They use Catch2, which is in `tests/third_party/`. `-DPCAPNGPP_BUILD_TESTS=OFF` leaves them out.
+
+CI builds with `-DPCAPNGPP_WARNINGS_AS_ERRORS=ON`, which makes warnings in the new library and its unit tests fail the build. Use it locally to catch them before CI does.
 
 The default build type is Release, as in PcapPlusPlus. Generate goldens only from a Release build, because a Debug build lets legacy's `assert()` calls abort on some malformed inputs.
+
+To run the unit tests (with Visual Studio, add `-C Release`):
+
+```bash
+cd build && ctest --output-on-failure
+```
 
 To run the conformance suite:
 
@@ -107,7 +118,7 @@ cmake --build build-bench --target pcapng-bench
 python3 bench/run_benchmarks.py --bench-path build-bench/bench/pcapng-bench
 ```
 
-`conformance/.clang-format` is a copy of PcapPlusPlus's config, and `bench/.clang-format` is the same. Format with `clang-format` 19.1.6; `pip install clang-format==19.1.6` provides it.
+Format with `clang-format` 19.1.6; `pip install clang-format==19.1.6` provides it.
 
 To sync `legacy/` with PcapPlusPlus:
 

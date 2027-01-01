@@ -1,0 +1,8 @@
+# legacy/ is read-only: never reformat it. A * doesn't match a /, so there's one line for each folder depth.
+# The third_party folders have their own .clang-format, which turns formatting off
+legacy/*
+legacy/*/*
+legacy/*/*/*
+legacy/*/*/*/*
+legacy/*/*/*/*/*
+legacy/*/*/*/*/*/*

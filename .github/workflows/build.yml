@@ -65,10 +65,14 @@ jobs:
           printenv >> $GITHUB_ENV
 
       - name: Configure
-        run: cmake -DLIGHT_PCAPNG_ZSTD=${{ matrix.config-zstd }} ${{ matrix.additional-flags }} -S . -B "$BUILD_DIR"
+        run: cmake -DLIGHT_PCAPNG_ZSTD=${{ matrix.config-zstd }} ${{ matrix.additional-flags }} -DPCAPNGPP_WARNINGS_AS_ERRORS=ON -S . -B "$BUILD_DIR"
 
       - name: Build
         run: cmake --build "$BUILD_DIR" -j
+
+      - name: Unit tests
+        working-directory: ${{ env.BUILD_DIR }}
+        run: ctest --output-on-failure
 
       - name: Conformance tests
         run: |
@@ -109,7 +113,7 @@ jobs:
         run: brew list zstd >/dev/null 2>&1 || brew install zstd
 
       - name: Configure
-        run: cmake -DLIGHT_PCAPNG_ZSTD=${{ matrix.config-zstd }} -DCMAKE_OSX_ARCHITECTURES=${{ matrix.arch }} -S . -B "$BUILD_DIR"
+        run: cmake -DLIGHT_PCAPNG_ZSTD=${{ matrix.config-zstd }} -DCMAKE_OSX_ARCHITECTURES=${{ matrix.arch }} -DPCAPNGPP_WARNINGS_AS_ERRORS=ON -S . -B "$BUILD_DIR"
 
       - name: Build
         run: cmake --build "$BUILD_DIR" -j
@@ -127,6 +131,11 @@ jobs:
           python-version: "3.12"
 
       # Cross-compiled binaries can't run on the runner
+      - name: Unit tests
+        if: (matrix.arch == 'arm64' && runner.arch == 'ARM64') || (matrix.arch == 'x86_64' && runner.arch == 'X64')
+        working-directory: ${{ env.BUILD_DIR }}
+        run: ctest --output-on-failure
+
       - name: Conformance tests
         if: (matrix.arch == 'arm64' && runner.arch == 'ARM64') || (matrix.arch == 'x86_64' && runner.arch == 'X64')
         run: |
@@ -176,7 +185,7 @@ jobs:
           echo "ZSTD_FLAGS=-DCMAKE_PREFIX_PATH=$prefix" >> $env:GITHUB_ENV
 
       - name: Configure
-        run: cmake -G "${{ matrix.generator }}" -A ${{ matrix.arch }} -DLIGHT_PCAPNG_ZSTD=${{ matrix.config-zstd }} $env:ZSTD_FLAGS -S . -B "$env:BUILD_DIR"
+        run: cmake -G "${{ matrix.generator }}" -A ${{ matrix.arch }} -DLIGHT_PCAPNG_ZSTD=${{ matrix.config-zstd }} $env:ZSTD_FLAGS -DPCAPNGPP_WARNINGS_AS_ERRORS=ON -S . -B "$env:BUILD_DIR"
 
       - name: Build
         run: |
@@ -189,6 +198,10 @@ jobs:
           python-version: "3.12"
 
       # Goldens come from Release builds; in Debug, legacy's assert() calls can abort on malformed inputs
+      - name: Unit tests
+        working-directory: ${{ env.BUILD_DIR }}
+        run: ctest -C Release --output-on-failure
+
       - name: Conformance tests
         run: |
           python -m pip install -r conformance/requirements.txt
@@ -233,10 +246,14 @@ jobs:
             mingw-w64-${{ matrix.env }}-zstd
 
       - name: Configure
-        run: cmake -G "MinGW Makefiles" -DLIGHT_PCAPNG_ZSTD=${{ matrix.config-zstd }} -S . -B "$BUILD_DIR"
+        run: cmake -G "MinGW Makefiles" -DLIGHT_PCAPNG_ZSTD=${{ matrix.config-zstd }} -DPCAPNGPP_WARNINGS_AS_ERRORS=ON -S . -B "$BUILD_DIR"
 
       - name: Build
         run: cmake --build "$BUILD_DIR" -j
+
+      - name: Unit tests
+        working-directory: ${{ env.BUILD_DIR }}
+        run: ctest --output-on-failure
 
       - name: Conformance tests
         run: |
@@ -267,8 +284,9 @@ jobs:
           prepare: pkg install -y cmake zstd python
           run: |
             set -e
-            cmake -DLIGHT_PCAPNG_ZSTD=${{ matrix.config-zstd }} -S . -B build
+            cmake -DLIGHT_PCAPNG_ZSTD=${{ matrix.config-zstd }} -DPCAPNGPP_WARNINGS_AS_ERRORS=ON -S . -B build
             cmake --build build -j$(sysctl -n hw.ncpu)
+            (cd build && ctest --output-on-failure)
             python -m venv .venv
             . .venv/bin/activate
             python -m pip install -r conformance/requirements.txt
@@ -291,10 +309,14 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Configure
-        run: cmake -DPCAPNGPP_BUILD_SANITIZERS=ON -DCMAKE_BUILD_TYPE=RelWithDebInfo -DLIGHT_PCAPNG_ZSTD=ON -S . -B "$BUILD_DIR"
+        run: cmake -DPCAPNGPP_BUILD_SANITIZERS=ON -DCMAKE_BUILD_TYPE=RelWithDebInfo -DLIGHT_PCAPNG_ZSTD=ON -DPCAPNGPP_WARNINGS_AS_ERRORS=ON -S . -B "$BUILD_DIR"
 
       - name: Build
         run: cmake --build "$BUILD_DIR" -j
+
+      - name: Unit tests
+        working-directory: ${{ env.BUILD_DIR }}
+        run: ctest --output-on-failure
 
       - name: Conformance tests
         run: |
@@ -320,7 +342,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Configure
-        run: cmake -DPCAPNGPP_BUILD_COVERAGE=ON -DLIGHT_PCAPNG_ZSTD=${{ matrix.config-zstd }} -S . -B "$BUILD_DIR"
+        run: cmake -DPCAPNGPP_BUILD_COVERAGE=ON -DLIGHT_PCAPNG_ZSTD=${{ matrix.config-zstd }} -DPCAPNGPP_WARNINGS_AS_ERRORS=ON -S . -B "$BUILD_DIR"
 
       - name: Build
         run: cmake --build "$BUILD_DIR" -j
@@ -391,7 +413,7 @@ jobs:
       - name: Configure
         run: |
           cmake -DCMAKE_TOOLCHAIN_FILE="${ANDROID_NDK}/build/cmake/android.toolchain.cmake" \
-            -DANDROID_PLATFORM=${{ matrix.api-version }} -DANDROID_ABI=${{ matrix.target }} -S . -B "$BUILD_DIR"
+            -DANDROID_PLATFORM=${{ matrix.api-version }} -DANDROID_ABI=${{ matrix.target }} -DPCAPNGPP_WARNINGS_AS_ERRORS=ON -S . -B "$BUILD_DIR"
 
       - name: Build
         run: cmake --build "$BUILD_DIR" -j

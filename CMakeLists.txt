@@ -45,6 +45,17 @@ endif()
 add_subdirectory(legacy)
 add_library(light_pcapng_legacy ALIAS light_pcapng)
 
+# Off by default, so that a new compiler's extra warnings don't break the build for users. CI turns it on
+option(PCAPNGPP_WARNINGS_AS_ERRORS "Treat warnings in the new library and its unit tests as errors" OFF)
+
+add_subdirectory(src)
+
+option(PCAPNGPP_BUILD_TESTS "Build the unit tests" ON)
+if(PCAPNGPP_BUILD_TESTS)
+  enable_testing()
+  add_subdirectory(tests)
+endif()
+
 option(PCAPNGPP_BUILD_BENCHMARKS "Build the benchmarks (downloads Google Benchmark)" OFF)
 if(PCAPNGPP_BUILD_BENCHMARKS)
   add_subdirectory(bench)
