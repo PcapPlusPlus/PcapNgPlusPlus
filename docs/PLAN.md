@@ -8,7 +8,7 @@ Build a conformance suite, before writing any new code, that proves a C++14 rewr
 
 **The contract.** PcapPlusPlus uses 11 functions from `light_pcapng_ext.h`: `light_pcapng_open_read`, `light_pcapng_open_write`, `light_pcapng_open_append`, `light_create_default_file_info`, `light_create_file_info`, `light_free_file_info`, `light_pcang_get_file_info`, `light_get_next_packet`, `light_write_packet`, `light_pcapng_flush`, `light_pcapng_close`. Everything is tested through this boundary.
 
-**The new code.** A modern C++14 API in the `pcpp` namespace, with no C interface: PcapPlusPlus moves to the C++ API. It's held to the behavior of the 11 functions above, as the conformance suite records it. The suite drives it through the tool's `Backend` interface, as it drives legacy, so the tests don't change.
+**The new code.** A modern C++14 API in the `pcpp::pcapng` namespace, with no C interface: PcapPlusPlus moves to the C++ API. It's held to the behavior of the 11 functions above, as the conformance suite records it. The suite drives it through the tool's `Backend` interface, as it drives legacy, so the tests don't change.
 
 **Two phases.** Phase 1 (M4 and M5) is feature parity with LightPcapNg: the same behavior, except the deliberate fixes in `divergences.yaml`, and byte-identical written files where possible, with any necessary difference recorded as a divergence. Phase 2 (M6) goes beyond LightPcapNg, for example interpreting more options.
 
@@ -77,6 +77,9 @@ Blocks are dispatched in `parse_by_block_type()` (`light_pcapng.c:116`). It has 
 | A 65535-byte option (packet or file comment) overflows the heap: the length is padded to a multiple of 4 in a `uint16_t`, which wraps to 0, then 65535 bytes are copied into a 0-byte allocation (found by write cases) | `light_create_option` | `write/comments/length_65535`, `write/fileinfo/comment_length_65535` (recorded as crashes) | Covered; recorded in the goldens ([#13](https://github.com/PcapPlusPlus/PcapNgPlusPlus/issues/13)) |
 | An uncompressed file whose name contains `.zst` hangs the reader: the zstd stream never ends (found by write cases) | `read_zstd_compressed` | `write/compression/level_0_zst_name`, `write/compression/level_negative` (recorded as hangs) | Covered; recorded in the goldens ([#14](https://github.com/PcapPlusPlus/PcapNgPlusPlus/issues/14)) |
 | Appending to a `.zst` file writes uncompressed blocks after the zstd stream, so the file can no longer be read; the reader hangs (found by append cases) | `light_pcapng_open_append`, `light_open` | `append/.../pcapng-example.pcapng.zst/packets` and `/new_link_type` (recorded as hangs) | Covered; recorded in the goldens ([#15](https://github.com/PcapPlusPlus/PcapNgPlusPlus/issues/15)) |
+| Appending always writes nanosecond timestamps, even to an existing interface with another resolution, so they're read back wrong (found by reviewing the design) | `light_write_packet` | `append/*/packets` on the 17 corpus files whose first Ethernet interface uses microseconds | Covered; recorded in the goldens ([#40](https://github.com/PcapPlusPlus/PcapNgPlusPlus/issues/40)) |
+| With `read_all_interfaces`, every interface is listed twice after reading: once from the scan and once from the reads (found by reviewing the design) | `light_pcapng_open_read`, `light_get_next_packet` | `all_interfaces` mode: 348 of 528 goldens | Covered; recorded in the goldens ([#41](https://github.com/PcapPlusPlus/PcapNgPlusPlus/issues/41)) |
+| Flushing a compressed file doesn't write out the packets zstd holds, so they aren't in the file yet (found by reviewing the design) | `light_pcapng_flush`, `light_flush` | None: compressed sizes depend on the zstd version, so the tool doesn't record them | To be tested on the new code in M4 ([#42](https://github.com/PcapPlusPlus/PcapNgPlusPlus/issues/42)) |
 | The writer calls `memcpy(dst, NULL, 0)` for a block or option list with nothing to copy: undefined behavior, harmless in practice since nothing is copied. GCC's UBSan reports it through glibc's `__nonnull` declarations (found by the sanitizer job) | `__get_option_size`, `light_pcapng_to_file_stream` | Every write and append case; the legacy sanitizer job turns off the `nonnull-attribute` check for it | Triaged |
 | Legacy doesn't check `calloc()` for a block body. A garbage length (for example after a damaged block) asks for nearly 4 GB, and on 32-bit MSVC the failed allocation's null pointer goes to `fread()`, which aborts the process; elsewhere the read fails cleanly (found by CI) | `light_read_record` | Lengths far larger than the file; left out of the corpus because the result differs between platforms (see `generator/legacy_model.py`), for the sanitizer job. Lengths too short for the block type no longer reach it | Excluded ([#16](https://github.com/PcapPlusPlus/PcapNgPlusPlus/issues/16)) |
 | With `read_all_interfaces`, a `.zst` file larger than the decompression buffer hangs instead of returning no packets: the same rewind bug (found by the generator) | `light_pcapng_open_read`, `read_zstd_compressed` | `generated/zstd/large.pcapng.zst` in `all_interfaces` mode (recorded as a hang) | Covered; recorded in the goldens ([#12](https://github.com/PcapPlusPlus/PcapNgPlusPlus/issues/12)) |
@@ -131,7 +134,7 @@ flowchart TB
     corpus["Corpus: .pcapng and .zst files, one case ID each"] --> tool
     scripts["Write and append scripts<br/><small>JSON, committed</small>"] --> tool
     subgraph tool["pcapng-conformance-tool: read, write, append, one subprocess per case"]
-        new["NewBackend<br/><small>wraps the pcpp:: C++ rewrite</small>"]
+        new["NewBackend<br/><small>wraps the pcpp::pcapng C++ rewrite</small>"]
         legacy["LegacyBackend<br/><small>wraps the light_* C API</small>"]
     end
     tool --> dump["Canonical JSON dump<br/><small>per case and backend</small>"]
@@ -220,7 +223,7 @@ The format is specified in `conformance/README.md`. Its main properties:
 - **Raw-byte strings** (comments, SHB strings) are written one code point per byte, U+0000 to U+00FF, so the exact bytes survive.
 - **Unwritten header fields are visible:** before each read, the packet header is filled with `0xA5`, so a field a backend doesn't write shows up as that pattern instead of as stack garbage.
 - **Write and append** report the output's size and sha256, uncompressed files only, and a re-read dump of the file.
-- Legacy and new code never share a symbol: legacy keeps its `light_*` C names, new code lives in `pcpp::`.
+- Legacy and new code never share a symbol: legacy keeps its `light_*` C names, new code lives in `pcpp::pcapng`.
 
 ### Goldens and divergences
 
@@ -382,12 +385,12 @@ Moved out of M2: every spec block type and option code in every variant, and the
 - [x] One-time triage of legacy's sanitizer reports: ASan and UBSan report nothing beyond the triaged `memcpy(dst, NULL, 0)` pattern, which has no visible behavior. Leaks don't change a dump, so they aren't divergences; the M4 LSan gate covers them.
 - [x] Benchmark harness (speed and peak memory) building and running on the 9 platforms (`bench/`, the `Benchmarks` workflow)
 - [ ] Legacy-against-legacy noise runs on each platform, and per-platform tolerances set from them (continuing during M4; doesn't block it)
-- [x] Known legacy bugs triaged into `divergences.yaml`: all 16 to fix, each with an issue (#12 to #22, #28 to #30, #36, #37). #22, the 32-bit `tv_sec` limit, was first a `keep`; it became a fix when the new code dropped the C API. #28 to #30 came from comparing legacy's timestamp handling with the spec.
+- [x] Known legacy bugs triaged into `divergences.yaml`: all 19 to fix, each with an issue (#12 to #22, #28 to #30, #36, #37, #40, #41, #42). #22, the 32-bit `tv_sec` limit, was first a `keep`; it became a fix when the new code dropped the C API. #28 to #30 came from comparing legacy's timestamp handling with the spec.
 
 ### M4: New implementation (phase 1)
 
 - [ ] Architecture agreed in [`DESIGN.md`](DESIGN.md)
-- [ ] The C++14 API in `include/` and `src/` (`pcpp` namespace), covering what the 11 ext functions do: read, write, append, file info
+- [ ] The C++14 API in `include/` and `src/` (`pcpp::pcapng` namespace), covering what the 11 ext functions do: read, write, append, file info
 - [ ] `NewBackend` wired into the tool
 - [ ] ASan, LSan and UBSan as a hard gate on the new backend
 - [ ] Differential fuzz target running nightly, seeded with the corpus plus Wireshark, libpcap and pcapng-test-generator files (licenses checked)
@@ -487,3 +490,13 @@ Moved out of M2: every spec block type and option code in every variant, and the
 | 2026-12-31 | The new code rejects a block whose length isn't a multiple of 4 (#37) | The spec requires it, and accepting one makes legacy read past its buffer; open PcapPlusPlus PRs #2502 and #2415 do the same |
 | 2026-12-31 | The block classes' `parse()` returns the block by value and can't fail: the reader checks the minimum body size first | A reused `out` object could carry a field over from the previous block; with the size checked first, there's no failure to report |
 | 2026-12-31 | SHB strings are plain `std::string`s, empty when missing. This replaces the `OptionalString` decision of 2026-11-29 | Legacy reads an empty option as missing and never writes one, so there's nothing to tell apart, and no need for an optional type of our own |
+| 2026-12-31 | When appending, the new code reuses an interface only if it has nanosecond resolution and no offset, and writes a new IDB otherwise (#40) | Converting to the existing resolution would lose precision; a new IDB keeps it, and the writer always writes the same units |
+| 2026-12-31 | `Timestamp` holds `std::chrono::seconds` and `std::chrono::nanoseconds` separately, instead of plain integers | The units are part of the types, and the range stays 64-bit seconds; a single `time_point` in nanoseconds ends in 2262 |
+| 2026-12-31 | Opening a file throws `PcapNgError`, from the constructors and `openForAppend()`; `next()`, `write()` and `flush()` still return false, with the reason as text in `lastError()`. This replaces the error-codes decision of 2026-11-29, and removes the `Error` type | No null or unopened objects, and no `Error*` parameter; PcapPlusPlus already uses exceptions when opening files. Damaged input while reading stays an ordinary result, and nothing needs an error code yet |
+| 2026-12-31 | `interfaces()` lists every interface of the file once, from all sections (#41). `InterfaceInfo` has its `section` and `id`, and `PacketView` its `section` | Interface IDs start again in each section, so an ID alone doesn't identify an interface |
+| 2026-12-31 | The writer takes the compression level in `PcapNgWriter::Options`, as `zstdCompressionLevel`; in a build without zstd, a level above 0 throws. This differs from legacy, which ignores it there, but no golden shows it, since compression cases are skipped without zstd; a unit test will cover it | The name says what the number does, and callers don't silently get an uncompressed file |
+| 2026-12-31 | `PcapNgWriter` has an optional `close()` that returns false on an error | The last packets may still be buffered, and a destructor can't report that writing them failed |
+| 2026-12-31 | `openForAppend()` refuses a file whose last section isn't in the host's byte order | The writer always writes the host's byte order, so its blocks would be unreadable in that section |
+| 2026-12-31 | No option to set the write buffer's size, unlike PcapPlusPlus #2195 | The writer already batches 64 KB at a time; to be revisited if the benchmarks show a need |
+| 2026-12-31 | The new code's namespace is `pcpp::pcapng`, with internals in `pcpp::pcapng::internal`, instead of `pcpp` directly | It's meant to be used inside PcapPlusPlus, where generic names such as `Timestamp`, or internal class names, could clash |
+| 2026-12-31 | `flush()` on a compressed file also writes out what zstd holds (#42) | Otherwise flushed packets aren't in the file, which is what flushing is for; the cost is slightly worse compression |

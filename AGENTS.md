@@ -27,7 +27,7 @@ These protect the suite's ability to detect regressions. Don't break them, even 
 - **Any intentional behavior change needs an entry in `conformance/divergences.yaml`**: a GitHub issue, the decision, the legacy and expected behavior, the tests it covers, and (from M4) the new code's expected dump for each. The format is at the top of the file, and `tests/test_divergences.py` checks it. Don't change a golden to make the new code pass.
 - **The generator must be deterministic.** No timestamps, randomness without a fixed seed, or file-system ordering in its output. Golden files depend on it.
 - **Generated `.pcapng` files are not committed.** Only real-world files (license checked) and minimized regressions go in `conformance/corpus/`.
-- **Legacy and new code must be able to link into one binary.** Legacy keeps its `light_*` C symbols; new code lives in the `pcpp` namespace.
+- **Legacy and new code must be able to link into one binary.** Legacy keeps its `light_*` C symbols; new code lives in the `pcpp::pcapng` namespace.
 - **Only the 11 functions in `light_pcapng_ext.h` are in scope.** Don't port or test unreachable legacy code (`light_advanced.c`, `light_manipulate.c`, flow, histogram, split).
 
 ## Coding conventions
@@ -35,7 +35,7 @@ These protect the suite's ability to detect regressions. Don't break them, even 
 Same as PcapPlusPlus:
 
 - **C++14 only.** No C++17/20 features.
-- **Namespace:** `pcpp`.
+- **Namespace:** `pcpp::pcapng`, with internals in `pcpp::pcapng::internal`.
 - **Naming:** classes `PascalCase`, methods `camelCase`, members `m_PascalCase`.
 - **Header guards:** `#pragma once`.
 - **Formatting:** `clang-format` 19.1.6. Each part (`src/`/`include/`, `conformance/`, etc.) gets its own `.clang-format` when it needs one; there is no repo-wide config. Never reformat `legacy/`.

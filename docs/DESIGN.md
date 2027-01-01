@@ -6,8 +6,8 @@ Status: **draft for discussion.** This proposes the architecture of the new C++1
 
 From [`PLAN.md`](PLAN.md):
 
-- **Feature parity with LightPcapNg first (phase 1).** The new code does what the 11 ext functions do: read, write, append and file info. Its behavior is held to legacy's goldens, except the 14 deliberate fixes in [`divergences.yaml`](../conformance/divergences.yaml). Extensions come in phase 2 (M6).
-- **A modern C++14 API in `pcpp::`, with no C interface.** PcapPlusPlus moves to it.
+- **Feature parity with LightPcapNg first (phase 1).** The new code does what the 11 ext functions do: read, write, append and file info. Its behavior is held to legacy's goldens, except the deliberate fixes in [`divergences.yaml`](../conformance/divergences.yaml). Extensions come in phase 2 (M6).
+- **A modern C++14 API in `pcpp::pcapng`, with no C interface.** PcapPlusPlus moves to it.
 - **Byte-identical written files** where possible. Each necessary difference becomes a divergence.
 - **No leaks or sanitizer reports.** Memory within legacy's × 1.10 + 1 MB, no more growth with input size than legacy's, and throughput at least 95% of legacy's, on each of 9 platforms.
 - **C++14 only:** no `std::optional`, `std::string_view`, `std::variant` or `std::filesystem`.
@@ -100,10 +100,11 @@ public:
 };
 ```
 
-- **Files:** `FileSource` and `FileSink` use `std::ifstream` and `std::ofstream` in binary mode (`std::ios::app` for append), with the stream's own buffer turned off. They read and write in large chunks, 64 KB to start with the benchmarks deciding, straight into the reader's or writer's own buffer (see "Efficiency"). That keeps iostreams' per-call overhead out of the per-packet path, and parsing never goes through the stream. A failed open, a short read or a failed write becomes an `Error`.
+- **Files:** `FileSource` and `FileSink` use `std::ifstream` and `std::ofstream` in binary mode (`std::ios::app` for append), with the stream's own buffer turned off. They read and write in large chunks, 64 KB to start with the benchmarks deciding, straight into the reader's or writer's own buffer (see "Efficiency"). That keeps iostreams' per-call overhead out of the per-packet path, and parsing never goes through the stream. A failed open throws `PcapNgError`; a failed read or write makes the call return false, with the reason in `lastError()`.
 - **Paths are UTF-8.** On Linux, macOS, FreeBSD and Android that needs no code, since paths are bytes. On Windows, one function converts the path to UTF-16 with `MultiByteToWideChar` and opens the stream with the `wchar_t` path, an extension MSVC and MinGW's `libstdc++` both provide. A path that isn't valid UTF-8 is opened as a narrow path in the ANSI code page, as legacy's `fopen` does, so every path that works today keeps working. It's about 20 lines in one place, and one conversion per open, so it's part of phase 1.
 - **zstd:** `ZstdSource` and `ZstdSink` wrap a `FileSource`/`FileSink` with zstd's streaming API. `ZstdSource` decompresses straight into the caller's buffer. They're built only with `PCAPNGPP_ZSTD`, and keep legacy's level mapping: 1–10 → zstd `level * 2 + 1`, 0 = uncompressed.
-- **Choosing compression keeps legacy's rule:** a file name containing `.zst` is read as zstd, and `compressionLevel > 0` writes zstd. Unlike legacy:
+- **Choosing compression keeps legacy's rule:** a file name containing `.zst` is read as zstd, and `Options::zstdCompressionLevel > 0` writes zstd. Unlike legacy:
+  - in a build without zstd, asking for compression throws `PcapNgError`; legacy ignores the level and writes an uncompressed file. The option exists in every build, so the API doesn't depend on build flags;
   - data that isn't zstd fails cleanly instead of hanging (#14);
   - a zstd file can't be opened for append (#15);
   - `scanInterfacesFirst` reopens the source instead of seeking in a compressed stream (#12).
@@ -125,7 +126,7 @@ public:
 There's one value class per block type the code interprets. Each holds the block's fields, and parses and serializes itself, so a block's layout lives in one place:
 
 ```cpp
-namespace pcpp { namespace internal {
+namespace pcpp { namespace pcapng { namespace internal {
 
 class SectionHeaderBlock {
 public:
@@ -176,7 +177,7 @@ public:
     static SimplePacketBlock parse(const BlockView& block);      // clamps to the block
 };
 
-}}  // namespace pcpp::internal
+}}}  // namespace pcpp::pcapng::internal
 ```
 
 - **Value types, not a hierarchy.** The reader picks the class with a `switch` on `BlockView::type`. A polymorphic `Block` base with a virtual `parse()` would bring back a heap object, or at least a virtual call, per block. Avoiding that is the point of the design, and it buys nothing, since the reader handles each type differently anyway.
@@ -194,8 +195,9 @@ public:
 
 A block class sees only its own block, but turning a packet block into a packet needs earlier blocks. An EPB's parsed fields are an interface ID and a timestamp in units. Its link type, and its time in seconds, come from the IDB that interface ID refers to, read earlier in the same section. `SectionState` keeps that context:
 
-- **The current section's interfaces:** for each IDB so far, its link type, ticks per second (from `if_tsresol`) and offset (from `if_tsoffset`). There's no limit on their number. Legacy keeps at most 32 per file (`MAX_SUPPORTED_INTERFACE_BLOCKS`), and packets on later interfaces get link type 0xFFFF and timestamp 0. That's a leftover of its fixed C arrays: the spec has 32-bit interface IDs, and a `std::vector` needs no limit. Memory isn't a concern either: an IDB is at least 20 bytes in the file, and an interface entry about 24 in memory, so the list can't grow faster than the file.
+- **The current section's interfaces:** for each IDB so far, its link type, ticks per second (from `if_tsresol`) and offset (from `if_tsoffset`). There's no limit on their number. Legacy keeps at most 32 per file (`MAX_SUPPORTED_INTERFACE_BLOCKS`), and packets on later interfaces get link type 0xFFFF and timestamp 0. That's a leftover of its fixed C arrays: the spec has 32-bit interface IDs, and a `std::vector` needs no limit. Memory isn't a concern either: an IDB is at least 20 bytes in the file, and an interface takes about 56 in memory: 24 in `SectionState` and 32 in `interfaces()`, so the lists stay within a few times the size of the file's IDBs.
 - **Turning a packet block into a packet:** look up its interface, take the link type, and convert the timestamp.
+- **Finding an interface to write to:** the writer has a link type and needs an interface ID, the reverse of reading. `findInterface(linkType)` returns the first interface with that link type, nanosecond resolution and no offset, since the writer always writes nanoseconds. Legacy compares only the link type, so packets appended to a microsecond interface get the wrong timestamp (#40).
 - **Starting over at each SHB:** a new section gets an empty interface list (#17). The file info stays the first section's, as legacy reports it.
 
 How it relates to the other two parts of reading:
@@ -208,12 +210,12 @@ How it relates to the other two parts of reading:
 
 So it never reads bytes or options, and doesn't need the byte order, which stays in `BlockReader`. Following two blocks:
 
-1. **An IDB:** `InterfaceDescriptionBlock::parse()` reads the link type, and `if_tsresol` and `if_tsoffset` through `OptionIterator`. `SectionState::addInterface(idb)` stores `{linkType, ticksPerSecond, offsetSeconds}`.
+1. **An IDB:** `InterfaceDescriptionBlock::parse()` reads the link type, and `if_tsresol` and `if_tsoffset` through `OptionIterator`. `SectionState::addInterface(idb)` stores an `Interface`: its link type, ticks per second and offset. Its ID is its position in the list. The reader also adds an `InterfaceInfo` to `interfaces()`, unless a scan has already listed it.
 2. **An EPB:** `EnhancedPacketBlock::parse()` reads the fields, and the comment through `OptionIterator`. `SectionState::toPacket(epb, view)` looks up the interface and fills the `PacketView`, including its link type and timestamp.
 
 The rules it applies:
 
-- **Timestamps:** units × resolution → 64-bit seconds plus nanoseconds, in 64-bit arithmetic with no overflow (#20), plus `if_tsoffset` (#30). No zeroing of sub-second times (#28). A limit only where the resolution reaches it (#29). A resolution that doesn't fit in 64 bits is treated as unknown, giving timestamps of 0.
+- **Timestamps:** units × resolution → 64-bit seconds plus nanoseconds, with no overflow at any resolution that fits in 64 bits (#20), plus `if_tsoffset` (#30). The nanoseconds are `remainder * 10^9 / ticksPerSecond`, and above about 1.8 × 10^10 ticks per second that product can exceed 64 bits. Those rare resolutions, such as picoseconds, use a small helper with a wider intermediate result, since C++14 has no standard 128-bit integer. No zeroing of sub-second times (#28). A limit only where the resolution reaches it (#29). A resolution that doesn't fit in 64 bits is treated as unknown, giving timestamps of 0.
 - **A packet's interface ID** out of range gives link type 0xFFFF and timestamp 0, as legacy does. An SPB in a section without an IDB gets 0xFFFF too (#21).
 
 It's its own class, not part of `PcapNgReader`, because it holds all the interface and timestamp logic, where 6 of the fixes are (#17, #20, #21, #28 to #30). That logic can then be unit-tested with plain values, without building pcapng bytes.
@@ -221,72 +223,98 @@ It's its own class, not part of `PcapNgReader`, because it holds all the interfa
 ### 5. Public API
 
 ```cpp
-namespace pcpp {
+namespace pcpp { namespace pcapng {
 
-struct Timestamp { int64_t seconds = 0; uint32_t nanoseconds = 0; };   // not timespec: #22
+struct Timestamp {                        // since 1970-01-01 UTC
+    std::chrono::seconds seconds{0};
+    std::chrono::nanoseconds nanoseconds{0};   // the part below a second: 0 to 999,999,999
+};
 
 struct FileInfo {
     uint16_t majorVersion = 1, minorVersion = 0;
     std::string comment, hardware, os, userApplication;      // empty: none
 };
 
-struct InterfaceInfo { uint16_t linkType; uint64_t ticksPerSecond; int64_t offsetSeconds; };
-
-struct PacketView {                       // valid until the next read
-    const uint8_t* data; uint32_t capturedLength, originalLength;
-    uint32_t interfaceId; uint16_t linkType; Timestamp timestamp;
-    StringView comment;                   // empty: none
-};
-
 class PcapNgReader {
 public:
     struct Options { bool scanInterfacesFirst = false; };
-    static std::unique_ptr<PcapNgReader> open(const std::string& path, Options = {}, Error* error = nullptr);
-    const FileInfo& fileInfo() const;
-    const std::vector<InterfaceInfo>& interfaces() const;   // grows as IDBs are read
-    bool next(PacketView& packet);                            // false at end of file or on error; an error is final
-    Error lastError() const;
-};
 
-struct PacketToWrite {
-    const uint8_t* data; uint32_t capturedLength, originalLength;
-    uint16_t linkType; Timestamp timestamp;
-    StringView comment;                   // empty: none
+    struct InterfaceInfo {
+        uint32_t section;                 // 0 for the file's first section
+        uint32_t id;                      // the interface's ID within that section
+        uint16_t linkType; uint64_t ticksPerSecond; std::chrono::seconds offset;
+    };
+
+    struct PacketView {                   // valid until the next read
+        const uint8_t* data; uint32_t capturedLength, originalLength;
+        uint32_t section, interfaceId;    // which interface: see InterfaceInfo
+        uint16_t linkType; Timestamp timestamp;
+        StringView comment;               // empty: none
+    };
+
+    explicit PcapNgReader(const std::string& path);           // throws PcapNgError
+    PcapNgReader(const std::string& path, Options options);   // throws PcapNgError
+    const FileInfo& fileInfo() const;
+    const std::vector<InterfaceInfo>& interfaces() const;     // all sections read so far, in file order
+    bool next(PacketView& packet);                            // false at end of file or on error; an error is final
+    const std::string& lastError() const;                     // why reading stopped; empty at a normal end of file
 };
 
 class PcapNgWriter {
 public:
-    static std::unique_ptr<PcapNgWriter> create(const std::string& path, const FileInfo&, int compressionLevel = 0,
-                                                Error* error = nullptr);
-    static std::unique_ptr<PcapNgWriter> openForAppend(const std::string& path, Error* error = nullptr);
+    struct Options {
+        int zstdCompressionLevel = 0;     // 0: no compression; 1 to 10: zstd
+    };
+
+    struct PacketToWrite {
+        const uint8_t* data; uint32_t capturedLength, originalLength;
+        uint16_t linkType; Timestamp timestamp;
+        StringView comment;               // empty: none
+    };
+
+    PcapNgWriter(const std::string& path, const FileInfo& fileInfo);                    // throws PcapNgError
+    PcapNgWriter(const std::string& path, const FileInfo& fileInfo, Options options);   // throws PcapNgError
+    static PcapNgWriter openForAppend(const std::string& path);                         // throws PcapNgError
     bool write(const PacketToWrite& packet);
     bool flush();
-};   // closing = destruction
+    bool close();                                             // optional: the destructor closes too, but can't report errors
+    const std::string& lastError() const;                     // why a write, flush or close failed; empty if none has
+};
 
-}  // namespace pcpp
+}}  // namespace pcpp::pcapng
 ```
 
 How it maps to the 11 functions PcapPlusPlus uses today:
 
 | Legacy | New |
 | --- | --- |
-| `light_pcapng_open_read(path, read_all_interfaces)` | `PcapNgReader::open(path, {scanInterfacesFirst})` |
-| `light_pcapng_open_write(path, info, level)` | `PcapNgWriter::create(path, fileInfo, level)` |
+| `light_pcapng_open_read(path, read_all_interfaces)` | `PcapNgReader(path, {scanInterfacesFirst})` |
+| `light_pcapng_open_write(path, info, level)` | `PcapNgWriter(path, fileInfo, {level})` |
 | `light_pcapng_open_append(path)` | `PcapNgWriter::openForAppend(path)` |
 | `light_create_default_file_info()`, `light_create_file_info(...)`, `light_free_file_info()` | `FileInfo{}`, a value type |
 | `light_pcang_get_file_info(handle)` | `reader.fileInfo()`, `reader.interfaces()` |
 | `light_get_next_packet(handle, &header, &data)` | `reader.next(packet)` |
 | `light_write_packet(handle, &header, data)` | `writer.write(packet)` |
 | `light_pcapng_flush(handle)` | `writer.flush()` |
-| `light_pcapng_close(handle)` | destroying the reader or writer |
+| `light_pcapng_close(handle)` | destroying the reader or writer, or `writer.close()` |
 
 Choices behind this shape:
 
 - **The names `PcapNgReader` and `PcapNgWriter`** are close to PcapPlusPlus's `PcapNgFileReaderDevice` and `PcapNgFileWriterDevice`, without the device semantics.
+- **Types only one class uses are nested in it:** `PcapNgReader::Options`, `PcapNgReader::InterfaceInfo` and `PcapNgReader::PacketView`, and `PcapNgWriter::Options` and `PcapNgWriter::PacketToWrite`. `FileInfo` and `Timestamp` are shared, so they stay in the namespace. `SectionState`, which the writer uses too, has its own internal `Interface` struct and doesn't depend on the reader's types for it. Each `Options` is a second constructor and not a default argument, because C++ doesn't allow `Options options = {}` inside the class when `Options` has default member values.
 - **Views, not copies.** `next()` hands out the packet in the reader's buffer, as legacy does; PcapPlusPlus copies it into its `RawPacket` anyway. No allocation per packet in steady state.
+- **`next()` fills the caller's `PacketView` and returns whether there was one,** like `std::getline`, so the end of the file needs no "empty packet" value. It builds a fresh `PacketView` and assigns the whole object, so no field can carry over from the previous packet.
+- **`Timestamp` holds seconds and nanoseconds separately,** each as a `std::chrono` duration, so the units are part of the types. A single `std::chrono::time_point` in nanoseconds is a 64-bit count, which ends in 2262, and files can hold later timestamps (#29). `timespec` has a 32-bit `tv_sec` on some platforms (#22). The standard only promises 35 bits for `std::chrono::seconds`, so a `static_assert` checks it's 64. Adding the two durations gives nanoseconds and can overflow, so the library never does.
 - **Packet comments are `StringView`s,** a minimal view of our own, since C++14 has no `std::string_view` and a backport library would be a dependency for about 30 lines: a pointer and a length, with `data()`, `size()`, `empty()`, comparison and `toString()`. A read comment points into the reader's buffer like the packet data, so commented packets don't allocate either. A written one points to the caller's string. It becomes `std::string_view` if the project moves past C++14.
-- **Error codes, not exceptions:** `open`/`create` return null with an `Error`, and `next`/`write` return false, with `lastError()` saying why. `Error` is a code plus a message. Malformed or truncated input is the expected case for a file reader, not an exceptional one; it matches how PcapPlusPlus's file devices report errors; and it works in builds with exceptions turned off. Performance doesn't decide it, since a reader hits at most one error per file. `std::bad_alloc` still passes through, as in any C++ code.
+- **Opening throws, reading and writing don't:**
+  - **The constructors and `openForAppend()` throw `PcapNgError`,** which derives from `std::runtime_error`, so `what()` says why. A reader or writer that exists is always open, with no null or unopened state to check. PcapPlusPlus can catch it in its device's `open()`, log it and return `false`.
+  - **They throw where legacy's open fails:** the file can't be opened, or a damaged block stops the scan that `scanInterfacesFirst` and `openForAppend()` do. `openForAppend()` also throws for a zstd file (#15), and for a file whose last section isn't in the host's byte order: the writer always writes the host's, so its blocks would be unreadable in that section. Legacy can't read such files at all (#18). A file with a missing or damaged section header still opens, as in legacy: `lastError()` is already set, `fileInfo()` has its defaults, and `next()` returns false.
+  - **`next()`, `write()`, `flush()` and `close()` return false on an error,** with `lastError()` saying why. At a normal end of file it's empty, so callers can tell a complete file from a damaged one; legacy can't. It's plain text, since nothing needs an error code yet. Damaged and truncated input is expected when reading, and the packets before the damage are still wanted, so a `while (reader.next(packet))` loop shouldn't need a `try`.
 - **`FileInfo`'s strings are plain `std::string`s,** empty when the SHB lacks the option or has it empty. Legacy doesn't tell the two apart either: it reads an empty option as missing, and never writes one. Neither does PcapPlusPlus, which returns an empty string for both. `NewBackend` dumps an empty string as `null`, as the goldens have it.
+- **`interfaces()` covers the whole file:** every interface from the sections read so far, each listed once. With `scanInterfacesFirst` it's complete from the start, and reading doesn't add to it; legacy lists every interface twice then (#41). Interface IDs start again at 0 in each section, so a packet's `interfaceId` isn't an index into this list. Its interface is the one with the same `section` and `id`, if there is one: a damaged file can have an ID that doesn't exist. Most callers don't need it, since `PacketView` already has the link type and the timestamp. The reader keeps this list apart from `SectionState`'s, which has only the current section.
+- **`close()` reports what the destructor can't.** The last packets may still be in the write buffer, or in zstd, when the writer is closed. If writing them fails, for example because the disk is full, `close()` returns false; a destructor could only lose the error. Calling it is optional. After it, `write()` and `flush()` return false. The reader has no `close()`: it has nothing left to write, so closing it can't lose anything, and a caller who wants the file released early destroys the reader.
+- **`flush()` writes out everything written so far,** including what zstd holds (`ZSTD_e_flush`), so the file can be read up to that point. Legacy flushes only stdio, which leaves a compressed file without its latest packets (#42).
+- **No option for the write buffer's size.** PcapPlusPlus #2195 adds one because stdio's small buffer causes about a system call per packet. The writer batches 64 KB at a time, which avoids that. `PcapNgWriter::Options` has a place for it if the benchmarks show a need.
 - **No interface parameter on write**, as legacy ignores it. The writer picks the interface by link type, as legacy does, which keeps the files byte-identical.
 
 ## Class structure
@@ -295,17 +323,21 @@ Choices behind this shape:
 classDiagram
     direction TB
     class PcapNgReader {
-        +open(path, Options) unique_ptr
+        +PcapNgReader(path)
+        +PcapNgReader(path, Options)
         +fileInfo() FileInfo
         +interfaces() vector~InterfaceInfo~
         +next(PacketView&) bool
-        +lastError() Error
+        +lastError() string
     }
     class PcapNgWriter {
-        +create(path, FileInfo, level) unique_ptr
-        +openForAppend(path) unique_ptr
+        +PcapNgWriter(path, FileInfo)
+        +PcapNgWriter(path, FileInfo, Options)
+        +openForAppend(path)$ PcapNgWriter
         +write(PacketToWrite) bool
         +flush() bool
+        +close() bool
+        +lastError() string
     }
     class ByteSource { <<interface>> +read(buffer, size) size_t }
     class FileSource
@@ -331,10 +363,11 @@ classDiagram
     class EnhancedPacketBlock { +parse() +serialize() }
     class SimplePacketBlock { +parse() }
     class SectionState {
-        -vector~InterfaceInfo~ interfaces
+        -vector~Interface~ interfaces
         +addInterface(InterfaceDescriptionBlock)
         +toPacket(EnhancedPacketBlock, PacketView&)
         +toPacket(SimplePacketBlock, PacketView&)
+        +findInterface(linkType)
     }
     ByteSource <|.. FileSource
     ByteSource <|.. ZstdSource
@@ -355,26 +388,28 @@ classDiagram
     EnhancedPacketBlock ..> OptionIterator
     PcapNgWriter *-- ByteSink
     PcapNgWriter *-- BlockWriter
+    PcapNgWriter *-- SectionState
     PcapNgWriter ..> SectionHeaderBlock
     PcapNgWriter ..> InterfaceDescriptionBlock
     PcapNgWriter ..> EnhancedPacketBlock
 ```
 
-- **Public, in `include/pcapngpp/`:** `PcapNgReader`, `PcapNgWriter`, and the value types `FileInfo`, `InterfaceInfo`, `PacketView`, `PacketToWrite`, `Timestamp`, `StringView` and `Error`.
-- **Internal, in `src/` under `pcpp::internal`:** everything else.
+- **Public, in `include/pcapngpp/`:** `PcapNgReader`, `PcapNgWriter`, the exception `PcapNgError`, and the value types `FileInfo`, `Timestamp` and `StringView`.
+- **Internal, in `src/` under `pcpp::pcapng::internal`:** everything else.
+- **The library has its own namespace inside `pcpp`.** It's meant to be used inside PcapPlusPlus, which has over 20 `pcpp::internal` blocks and could add a `Timestamp` or `FileInfo` of its own. Two internal classes with the same name might not even fail to compile, since their headers are never included together. PcapPlusPlus's code, being in `pcpp`, writes `pcapng::PcapNgReader`.
 - **`ByteSpan`** is a small pointer-and-length type of our own, since C++14 has no `std::span`. Bodies, option values and packet data pass through it without copying.
 - **`PcapNgReader::next()`** loops:
   1. `BlockReader::next()` returns the next `BlockView`, or end of file, or an error.
   2. If the body is shorter than its class's `MinBodySize`, that's an error.
   3. For an SHB, it parses `SectionHeaderBlock` and starts a new `SectionState`. The first SHB also fills `fileInfo()`.
   4. For an IDB, it parses `InterfaceDescriptionBlock` and adds it to the section.
-  5. For an EPB or SPB, it parses the block, has `SectionState::toPacket()` fill the caller's `PacketView`, and returns `true`.
+  5. For an EPB or SPB, it parses the block, has `SectionState::toPacket()` fill a fresh `PacketView`, assigns it to the caller's, and returns `true`.
   6. Any other type is skipped.
 - **`PcapNgWriter::write()`:**
-  1. It looks up the packet's link type among the interfaces written so far.
-  2. If the link type is new, it serializes an `InterfaceDescriptionBlock` first (`if_tsresol` 9), as legacy does.
+  1. It asks `SectionState::findInterface()` for an interface with the packet's link type.
+  2. If there's none, it serializes an `InterfaceDescriptionBlock` first (`if_tsresol` 9), as legacy does for a new link type, and adds it to the `SectionState`.
   3. It serializes an `EnhancedPacketBlock` through `BlockWriter`, reusing one buffer.
-- **`openForAppend()`** reads the existing file through a `PcapNgReader` with `scanInterfacesFirst`, to learn the interfaces, and then writes through a `FileSink` in append mode.
+- **`openForAppend()`** reads the existing file through a `PcapNgReader` with `scanInterfacesFirst`, to learn the interfaces, and then writes through a `FileSink` in append mode. The writer starts with the `SectionState` of the file's last section, since that's the section the new blocks belong to (#17).
 - **Ownership:** `PcapNgReader` and `PcapNgWriter` own their source or sink, framing object and section state, and are move-only. Nothing in the library is static or global.
 
 ## Byte-identical writing
@@ -387,7 +422,8 @@ The writer reproduces legacy's layout exactly, so the write and append goldens' 
 - **Append** reads the file for its interfaces (as `scanInterfacesFirst`), then appends in the same layout.
 - **Where fixing legacy changes the bytes, the fix wins:**
   - a 65535-byte comment is written in full instead of crashing (#13);
-  - timestamps on 32-bit platforms are written from 64-bit seconds (#22).
+  - timestamps on 32-bit platforms are written from 64-bit seconds (#22);
+  - appending to a file whose interface isn't in nanoseconds writes a new IDB (#40).
 
   Those cases get expected dumps in `divergences/`. Any other difference found while making the write goldens pass is a new divergence, decided case by case.
 
@@ -417,7 +453,7 @@ The aim is the efficient limit for a streaming reader and writer: data copied on
 
 Packet data is copied exactly once on its way out. That copy can't be avoided, since the caller's buffer isn't in pcapng layout.
 
-**Timestamps.** Converting units to seconds and nanoseconds divides 64-bit numbers on every packet, as legacy does. The common resolutions, 10^6 and 10^9 ticks per second, get a fast path, where the compiler turns division by a constant into a multiplication.
+**Timestamps.** When reading, converting units to seconds and nanoseconds divides 64-bit numbers on every packet, as legacy does. Writing only multiplies and adds, since it always uses nanoseconds. The common resolutions, 10^6 and 10^9 ticks per second, get a fast path, where the compiler turns division by a constant into a multiplication.
 
 **What doesn't matter.** `ByteSource` and `ByteSink` are virtual, but they're called once per chunk, not per packet.
 
@@ -446,7 +482,7 @@ None of this is proven until the benchmarks show it on all 9 platforms. The benc
   - The differential fuzz target compares the two.
   - **Unit tests with Catch2 v3** cover the internal classes on byte buffers and plain values: `OptionIterator`, `BlockReader`/`BlockWriter`, each block class's parse and serialize round trip, `SectionState`'s timestamp conversion, `StringView`, and opening UTF-8 paths. Catch2 is kept in the project, as nlohmann/json is: its release's two amalgamated files, `catch_amalgamated.hpp` and `catch_amalgamated.cpp`, go in `tests/third_party/catch2/`, with the version recorded next to them. Catch2 is simpler than GoogleTest, with one assertion macro that prints both sides and sections instead of fixture classes, and it needs only C++14, where GoogleTest 1.17 needs C++17. The tests live in `tests/unit/` and run with `ctest` in every CI job that runs the conformance suite.
 
-## How the 16 divergences fall out of the design
+## How the 19 divergences fall out of the design
 
 | Issue | Where it's fixed |
 | --- | --- |
@@ -460,11 +496,14 @@ None of this is proven until the benchmarks show it on all 9 platforms. The benc
 | #19 zero-length option ends the list | `OptionIterator` |
 | #20 `if_tsresol` overflow | 64-bit ticks per second and conversion |
 | #21 SPB without an IDB | `SectionState`: link type 0xFFFF |
-| #22 32-bit `tv_sec` | `Timestamp` with `int64_t` seconds |
+| #22 32-bit `tv_sec` | `Timestamp` with 64-bit `std::chrono::seconds` |
 | #28 sub-second timestamps zeroed | timestamp conversion |
 | #29 2554 read limit | timestamp conversion |
 | #30 `if_tsoffset` ignored | `SectionState`: interface offset |
 | #36 reading resumes after an error | `PcapNgReader`: once `next()` has failed, it keeps failing with the same `lastError()` |
 | #37 block length not a multiple of 4 | `BlockReader`: the length is checked before reading the body |
+| #40 append ignores the interface's resolution | `SectionState::findInterface()` |
+| #41 interfaces listed twice | `PcapNgReader`: after a scan, reading doesn't add to `interfaces()` |
+| #42 flush leaves data in zstd | `ZstdSink::flush()` |
 
 One more change isn't a divergence entry yet: there's no 32-interface limit (see "Section state"). It changes the recorded behavior of `interfaces/max_plus_one`, `interfaces/forty`, `too_many_interfaces.pcapng` and `write/packets/link_types_33`. Its entry, issue and expected dumps come when the new code first runs the suite.

@@ -248,3 +248,64 @@
     - "test_read.py::test_read[generated/blocks/unknown_body_length_2.pcapng/*]"
     - "test_read.py::test_read[generated/blocks/unknown_body_length_3.pcapng/*]"
     - "test_read.py::test_read[generated/options/*_unpadded.pcapng/*]"
+
+- id: append-ignores-interface-resolution
+  issue: https://github.com/PcapPlusPlus/PcapNgPlusPlus/issues/40
+  decision: fix
+  summary: Packets appended to an interface that isn't in nanoseconds get the wrong timestamp
+  legacy: >-
+    light_write_packet() reuses the first interface with the packet's link type, and always writes the timestamp in
+    nanoseconds. When appending, that interface may come from the existing file and use another resolution; without
+    if_tsresol it's microseconds. The stored timestamp is then in the wrong units: in a microsecond file it's 1000
+    times too large, and legacy reads 1700000000 seconds back as 0.
+  expected: >-
+    An existing interface is reused only if it has the packet's link type, nanosecond resolution and no if_tsoffset.
+    Otherwise a new IDB with nanosecond resolution is written first, so the timestamp is stored correctly.
+  # The corpus files whose first Ethernet interface uses microseconds
+  cases:
+    - "test_append.py::test_append[*/HttpMalformedResponse.pcapng/packets]"
+    - "test_append.py::test_append[*/PcapNgShortEnhancedPacket.pcapng/packets]"
+    - "test_append.py::test_append[*/QinQ_802.1_AD.pcapng/packets]"
+    - "test_append.py::test_append[*/SomeIpSd.pcapng/packets]"
+    - "test_append.py::test_append[*/SomeIpTp.pcapng/packets]"
+    - "test_append.py::test_append[*/SpbOverlongOriginalLength.pcapng/packets]"
+    - "test_append.py::test_append[*/TruncatedArpVlanPackets.pcapng/packets]"
+    - "test_append.py::test_append[*/TruncatedMplsPackets.pcapng/packets]"
+    - "test_append.py::test_append[*/dns_over_tcp.pcapng/packets]"
+    - "test_append.py::test_append[*/igmp.pcapng/packets]"
+    - "test_append.py::test_append[*/ipsec.pcapng/packets]"
+    - "test_append.py::test_append[*/ipv6.pcapng/packets]"
+    - "test_append.py::test_append[*/many_interfaces-1.pcapng/packets]"
+    - "test_append.py::test_append[*/postgres.pcapng/packets]"
+    - "test_append.py::test_append[*/quic.pcapng/packets]"
+    - "test_append.py::test_append[*/someip.pcapng/packets]"
+    - "test_append.py::test_append[*/too_many_interfaces.pcapng/packets]"
+
+- id: read-all-interfaces-lists-twice
+  issue: https://github.com/PcapPlusPlus/PcapNgPlusPlus/issues/41
+  decision: fix
+  summary: With read_all_interfaces, every interface is listed twice after reading
+  legacy: >-
+    light_pcapng_open_read() scans the file and adds every interface to the file info, then goes back to the start.
+    light_get_next_packet() adds each interface again as it reads the IDBs, up to the limit of 32.
+  expected: >-
+    Each interface is listed once, in file order. The list is complete when the file is opened, and reading doesn't
+    add to it.
+  # 348 of these 528 goldens show it, as interfacesAfterRead being fileInfo.interfaces twice. The others have no
+  # interfaces, don't open, hit the limit of 32, or are .zst files, which return nothing in this mode (#12). To be
+  # settled in M4: a comparison rule for this entry, rather than an expected dump per test.
+  cases:
+    - "test_read.py::test_read[*/all_interfaces]"
+
+- id: flush-leaves-data-in-zstd
+  issue: https://github.com/PcapPlusPlus/PcapNgPlusPlus/issues/42
+  decision: fix
+  summary: Flushing a compressed file doesn't write out the packets zstd holds
+  legacy: >-
+    light_pcapng_flush() only calls fflush(). When the file is compressed, zstd keeps packets in its own buffers until
+    it has enough for a block, so flushed packets may not be in the file yet, and are lost if the program crashes.
+  expected: >-
+    flush() also makes zstd write out everything it holds, so all packets written so far can be read from the file.
+  # No golden shows this: compressed sizes depend on the zstd version, so the tool doesn't record them. In M4, a test of
+  # the new code reads the file back after a flush and before closing.
+  cases: []
