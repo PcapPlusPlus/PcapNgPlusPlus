@@ -231,3 +231,22 @@
     packets before the damaged block are returned as before.
   cases:
     - "test_read.py::test_read_after_end[generated/bitflips/*_trailing_length_*.pcapng]"
+
+- id: misaligned-block-length
+  issue: https://github.com/PcapPlusPlus/PcapNgPlusPlus/issues/37
+  decision: fix
+  summary: A block whose length isn't a multiple of 4 is accepted
+  legacy: >-
+    The pcapng spec requires a block's total length to be a multiple of 4. light_read_record() only checks that with
+    an assert(), which Release builds leave out, so the block is read like any other. Parsing its options can then read
+    up to 3 bytes past the end of the block's buffer.
+  expected: >-
+    A block whose total length isn't a multiple of 4 is a read error, whatever its type, and like any read error it's
+    final (#36). The packets before it are returned as before.
+  # Open PcapPlusPlus PRs make legacy reject these blocks too (seladb/PcapPlusPlus#2502 and #2415). After syncing one,
+  # the goldens change and this entry may no longer be needed.
+  cases:
+    - "test_read.py::test_read[generated/blocks/unknown_body_length_1.pcapng/*]"
+    - "test_read.py::test_read[generated/blocks/unknown_body_length_2.pcapng/*]"
+    - "test_read.py::test_read[generated/blocks/unknown_body_length_3.pcapng/*]"
+    - "test_read.py::test_read[generated/options/*_unpadded.pcapng/*]"

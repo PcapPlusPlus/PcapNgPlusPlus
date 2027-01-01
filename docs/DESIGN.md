@@ -112,7 +112,7 @@ public:
 
 `BlockReader::next()` returns a `BlockView`: the block's type, its body as a `ByteSpan` over the reader's buffer (valid until the next call), and the section's byte order. It validates before touching the body:
 
-- the total length is at least 12 and a multiple of 4. Legacy only asserts this, and only in Debug;
+- the total length is at least 12 and a multiple of 4. Legacy only asserts this, and only in Debug (#37);
 - the total length fits in what's left of the input, so a garbage length is a clean error and not a 4 GB allocation (#16);
 - the trailing length matches the leading one.
 
@@ -440,7 +440,7 @@ None of this is proven until the benchmarks show it on all 9 platforms. The benc
   - The differential fuzz target compares the two.
   - **Unit tests with Catch2 v3** cover the internal classes on byte buffers and plain values: `OptionIterator`, `BlockReader`/`BlockWriter`, each block class's parse and serialize round trip, `SectionState`'s timestamp conversion, `StringView`, `OptionalString`, and opening UTF-8 paths. Catch2 is kept in the project, as nlohmann/json is: its release's two amalgamated files, `catch_amalgamated.hpp` and `catch_amalgamated.cpp`, go in `tests/third_party/catch2/`, with the version recorded next to them. Catch2 is simpler than GoogleTest, with one assertion macro that prints both sides and sections instead of fixture classes, and it needs only C++14, where GoogleTest 1.17 needs C++17. The tests live in `tests/unit/` and run with `ctest` in every CI job that runs the conformance suite.
 
-## How the 15 divergences fall out of the design
+## How the 16 divergences fall out of the design
 
 | Issue | Where it's fixed |
 | --- | --- |
@@ -459,5 +459,6 @@ None of this is proven until the benchmarks show it on all 9 platforms. The benc
 | #29 2554 read limit | timestamp conversion |
 | #30 `if_tsoffset` ignored | `SectionState`: interface offset |
 | #36 reading resumes after an error | `PcapNgReader`: once `next()` has failed, it keeps failing with the same `lastError()` |
+| #37 block length not a multiple of 4 | `BlockReader`: the length is checked before reading the body |
 
 One more change isn't a divergence entry yet: there's no 32-interface limit (see "Section state"). It changes the recorded behavior of `interfaces/max_plus_one`, `interfaces/forty`, `too_many_interfaces.pcapng` and `write/packets/link_types_33`. Its entry, issue and expected dumps come when the new code first runs the suite.
