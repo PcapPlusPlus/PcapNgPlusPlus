@@ -130,23 +130,25 @@ namespace pcpp { namespace internal {
 class SectionHeaderBlock {
 public:
     static constexpr uint32_t Type = 0x0A0D0D0A;
+    static constexpr size_t MinBodySize = 16;                    // the fixed fields
     uint16_t majorVersion = 1, minorVersion = 0;
     int64_t sectionLength = -1;
-    OptionalString comment, hardware, os, userApplication;      // absent or present
+    std::string comment, hardware, os, userApplication;         // empty: none
 
-    static ParseResult parse(const BlockView& block, SectionHeaderBlock& out);
+    static SectionHeaderBlock parse(const BlockView& block);
     void serialize(BlockWriter& writer) const;                   // legacy's exact layout
 };
 
 class InterfaceDescriptionBlock {
 public:
     static constexpr uint32_t Type = 1;
+    static constexpr size_t MinBodySize = 8;
     uint16_t linkType = 0;
     uint32_t snapLength = 0;
     uint8_t tsresol = 6;           // the default when absent
     int64_t tsoffset = 0;          // #30
 
-    static ParseResult parse(const BlockView& block, InterfaceDescriptionBlock& out);
+    static InterfaceDescriptionBlock parse(const BlockView& block);
     void serialize(BlockWriter& writer) const;
     uint64_t ticksPerSecond() const;                            // 64-bit, #20
 };
@@ -154,30 +156,33 @@ public:
 class EnhancedPacketBlock {
 public:
     static constexpr uint32_t Type = 6;
+    static constexpr size_t MinBodySize = 20;
     uint32_t interfaceId = 0;
     uint64_t timestamp = 0;        // in the interface's units
     uint32_t capturedLength = 0, originalLength = 0;
     ByteSpan data, comment;        // views into the reader's buffer
 
-    static ParseResult parse(const BlockView& block, EnhancedPacketBlock& out);  // clamps capturedLength
+    static EnhancedPacketBlock parse(const BlockView& block);    // clamps capturedLength
     void serialize(BlockWriter& writer) const;
 };
 
 class SimplePacketBlock {
 public:
     static constexpr uint32_t Type = 3;
+    static constexpr size_t MinBodySize = 4;
     uint32_t originalLength = 0;
     ByteSpan data;
 
-    static ParseResult parse(const BlockView& block, SimplePacketBlock& out);    // clamps to the block
+    static SimplePacketBlock parse(const BlockView& block);      // clamps to the block
 };
 
 }}  // namespace pcpp::internal
 ```
 
-- **Value types, not a hierarchy.** The reader keeps one instance of each and reuses it, and picks the class with a `switch` on `BlockView::type`. A polymorphic `Block` base with a virtual `parse()` would bring back a heap object, or at least a virtual call, per block. Avoiding that is the point of the design, and it buys nothing, since the reader handles each type differently anyway.
+- **Value types, not a hierarchy.** The reader picks the class with a `switch` on `BlockView::type`. A polymorphic `Block` base with a virtual `parse()` would bring back a heap object, or at least a virtual call, per block. Avoiding that is the point of the design, and it buys nothing, since the reader handles each type differently anyway.
 - **Parsing:**
-  - **`parse()` checks the body is long enough for the fixed fields** before reading them. Legacy reads them unchecked, which is one of the over-reads in the M3 sanitizer notes.
+  - **`parse()` returns the block by value, and can't fail.** `PcapNgReader` first checks that the body holds at least the class's `MinBodySize` bytes, the fixed fields; a shorter one is a read error, as in legacy since PcapPlusPlus #2414. Everything after the fixed fields is clamped or ignored if it's malformed, so there's no failure for `parse()` to report.
+  - **By value rather than through an `out` parameter,** so that no field can carry over from the previous block, such as one packet's comment to the next. It's cheap: a packet block is a few numbers and views, with no allocation.
   - **It reads in the `BlockView`'s byte order,** and copies nothing: `data` and `comment` are views into the reader's buffer.
   - **It interprets the options legacy does, plus `if_tsoffset` (#30):** SHB comment, hardware, OS and user app; IDB `if_tsresol` and `if_tsoffset`; EPB comment.
 - **`serialize()` writes exactly what legacy writes** (see "Byte-identical writing"), so byte-identical output is a property of one method per class. A round trip, parsing what `serialize()` wrote, can be unit-tested per block.
@@ -222,7 +227,7 @@ struct Timestamp { int64_t seconds = 0; uint32_t nanoseconds = 0; };   // not ti
 
 struct FileInfo {
     uint16_t majorVersion = 1, minorVersion = 0;
-    OptionalString comment, hardware, os, userApplication;   // absent, empty or text
+    std::string comment, hardware, os, userApplication;      // empty: none
 };
 
 struct InterfaceInfo { uint16_t linkType; uint64_t ticksPerSecond; int64_t offsetSeconds; };
@@ -281,7 +286,7 @@ Choices behind this shape:
 - **Views, not copies.** `next()` hands out the packet in the reader's buffer, as legacy does; PcapPlusPlus copies it into its `RawPacket` anyway. No allocation per packet in steady state.
 - **Packet comments are `StringView`s,** a minimal view of our own, since C++14 has no `std::string_view` and a backport library would be a dependency for about 30 lines: a pointer and a length, with `data()`, `size()`, `empty()`, comparison and `toString()`. A read comment points into the reader's buffer like the packet data, so commented packets don't allocate either. A written one points to the caller's string. It becomes `std::string_view` if the project moves past C++14.
 - **Error codes, not exceptions:** `open`/`create` return null with an `Error`, and `next`/`write` return false, with `lastError()` saying why. `Error` is a code plus a message. Malformed or truncated input is the expected case for a file reader, not an exceptional one; it matches how PcapPlusPlus's file devices report errors; and it works in builds with exceptions turned off. Performance doesn't decide it, since a reader hits at most one error per file. `std::bad_alloc` still passes through, as in any C++ code.
-- **`FileInfo`'s strings are `OptionalString`s.** An SHB can lack an option, have it empty, or have text. Legacy and the conformance dump tell the first two apart (`null` against `""`), so the API does too; PcapPlusPlus can keep reading just the string. `OptionalString` holds a `std::string` and whether it's present; it's replaced by `std::optional<std::string>` if the project moves to C++17 or later. File info is read once per file, so the copies don't matter.
+- **`FileInfo`'s strings are plain `std::string`s,** empty when the SHB lacks the option or has it empty. Legacy doesn't tell the two apart either: it reads an empty option as missing, and never writes one. Neither does PcapPlusPlus, which returns an empty string for both. `NewBackend` dumps an empty string as `null`, as the goldens have it.
 - **No interface parameter on write**, as legacy ignores it. The writer picks the interface by link type, as legacy does, which keeps the files byte-identical.
 
 ## Class structure
@@ -355,15 +360,16 @@ classDiagram
     PcapNgWriter ..> EnhancedPacketBlock
 ```
 
-- **Public, in `include/pcapngpp/`:** `PcapNgReader`, `PcapNgWriter`, and the value types `FileInfo`, `InterfaceInfo`, `PacketView`, `PacketToWrite`, `Timestamp`, `OptionalString`, `StringView` and `Error`.
+- **Public, in `include/pcapngpp/`:** `PcapNgReader`, `PcapNgWriter`, and the value types `FileInfo`, `InterfaceInfo`, `PacketView`, `PacketToWrite`, `Timestamp`, `StringView` and `Error`.
 - **Internal, in `src/` under `pcpp::internal`:** everything else.
-- **`ByteSpan`** is a small pointer-and-length type of our own, since C++14 has no `std::span`. Bodies, option values and packet data pass through it without copying. **`OptionalString`** is a minimal optional of our own, public because `FileInfo` uses it.
+- **`ByteSpan`** is a small pointer-and-length type of our own, since C++14 has no `std::span`. Bodies, option values and packet data pass through it without copying.
 - **`PcapNgReader::next()`** loops:
   1. `BlockReader::next()` returns the next `BlockView`, or end of file, or an error.
-  2. For an SHB, it parses `SectionHeaderBlock` and starts a new `SectionState`. The first SHB also fills `fileInfo()`.
-  3. For an IDB, it parses `InterfaceDescriptionBlock` and adds it to the section.
-  4. For an EPB or SPB, it parses the block, has `SectionState::toPacket()` fill the caller's `PacketView`, and returns `true`.
-  5. Any other type is skipped.
+  2. If the body is shorter than its class's `MinBodySize`, that's an error.
+  3. For an SHB, it parses `SectionHeaderBlock` and starts a new `SectionState`. The first SHB also fills `fileInfo()`.
+  4. For an IDB, it parses `InterfaceDescriptionBlock` and adds it to the section.
+  5. For an EPB or SPB, it parses the block, has `SectionState::toPacket()` fill the caller's `PacketView`, and returns `true`.
+  6. Any other type is skipped.
 - **`PcapNgWriter::write()`:**
   1. It looks up the packet's link type among the interfaces written so far.
   2. If the link type is new, it serializes an `InterfaceDescriptionBlock` first (`if_tsresol` 9), as legacy does.
@@ -438,7 +444,7 @@ None of this is proven until the benchmarks show it on all 9 platforms. The benc
   - `NewBackend` in the conformance tool wraps this API, turning `PacketView`s into `PacketRecord`s. The suite then runs unchanged, with `--backend new`.
   - The benchmarks get a `new` backend next to `legacy`.
   - The differential fuzz target compares the two.
-  - **Unit tests with Catch2 v3** cover the internal classes on byte buffers and plain values: `OptionIterator`, `BlockReader`/`BlockWriter`, each block class's parse and serialize round trip, `SectionState`'s timestamp conversion, `StringView`, `OptionalString`, and opening UTF-8 paths. Catch2 is kept in the project, as nlohmann/json is: its release's two amalgamated files, `catch_amalgamated.hpp` and `catch_amalgamated.cpp`, go in `tests/third_party/catch2/`, with the version recorded next to them. Catch2 is simpler than GoogleTest, with one assertion macro that prints both sides and sections instead of fixture classes, and it needs only C++14, where GoogleTest 1.17 needs C++17. The tests live in `tests/unit/` and run with `ctest` in every CI job that runs the conformance suite.
+  - **Unit tests with Catch2 v3** cover the internal classes on byte buffers and plain values: `OptionIterator`, `BlockReader`/`BlockWriter`, each block class's parse and serialize round trip, `SectionState`'s timestamp conversion, `StringView`, and opening UTF-8 paths. Catch2 is kept in the project, as nlohmann/json is: its release's two amalgamated files, `catch_amalgamated.hpp` and `catch_amalgamated.cpp`, go in `tests/third_party/catch2/`, with the version recorded next to them. Catch2 is simpler than GoogleTest, with one assertion macro that prints both sides and sections instead of fixture classes, and it needs only C++14, where GoogleTest 1.17 needs C++17. The tests live in `tests/unit/` and run with `ctest` in every CI job that runs the conformance suite.
 
 ## How the 16 divergences fall out of the design
 
