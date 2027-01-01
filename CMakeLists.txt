@@ -44,6 +44,11 @@ endif()
 # sources match what PcapPlusPlus ships. It defines the OBJECT library `light_pcapng` and the LIGHT_PCAPNG_ZSTD option.
 add_subdirectory(legacy)
 add_library(light_pcapng_legacy ALIAS light_pcapng)
+if(MSVC)
+  # Number conversions, and functions MSVC calls unsafe. legacy/ is read-only, so its warnings can't be fixed, and they
+  # would hide ours. This doesn't change the compiled code
+  target_compile_options(light_pcapng PRIVATE /wd4244 /wd4267 /wd4996)
+endif()
 
 # Off by default, so that a new compiler's extra warnings don't break the build for users. CI turns it on
 option(PCAPNGPP_WARNINGS_AS_ERRORS "Treat warnings in the new library and its unit tests as errors" OFF)
