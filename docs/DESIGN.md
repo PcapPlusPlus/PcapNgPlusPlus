@@ -1,6 +1,6 @@
 # PcapNgPlusPlus: Design
 
-Status: **draft for discussion.** This proposes the architecture of the new C++14 implementation (milestone M4). Each decision is described where it applies, and also recorded in the decision log in [`PLAN.md`](PLAN.md). Once agreed, this document describes the design as built.
+Status: **agreed** (2026-12-31). This describes the architecture of the new C++14 implementation (milestone M4). Each decision is described where it applies, and also recorded in the decision log in [`PLAN.md`](PLAN.md). If the code ends up differing from it, update this document in the same change.
 
 ## Goals and constraints
 

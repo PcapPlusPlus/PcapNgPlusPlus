@@ -16,7 +16,7 @@ The repo holds three things:
 
 The full plan, milestones, open questions and decision log are in [`docs/PLAN.md`](docs/PLAN.md). Read it before starting any milestone work. The architecture of the new code is in [`docs/DESIGN.md`](docs/DESIGN.md); read it before working on `src/` or `include/`.
 
-> The repo is at the start of milestone M1. Most paths above don't exist yet. When you add a directory, build command or test command, update this file in the same change.
+> The repo is at the start of milestone M4, the new implementation. `src/` and `include/` don't exist yet. When you add a directory, build command or test command, update this file in the same change.
 
 ## Conformance rules
 

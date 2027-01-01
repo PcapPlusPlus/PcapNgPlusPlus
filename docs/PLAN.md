@@ -389,7 +389,7 @@ Moved out of M2: every spec block type and option code in every variant, and the
 
 ### M4: New implementation (phase 1)
 
-- [ ] Architecture agreed in [`DESIGN.md`](DESIGN.md)
+- [x] Architecture agreed in [`DESIGN.md`](DESIGN.md)
 - [ ] The C++14 API in `include/` and `src/` (`pcpp::pcapng` namespace), covering what the 11 ext functions do: read, write, append, file info
 - [ ] `NewBackend` wired into the tool
 - [ ] ASan, LSan and UBSan as a hard gate on the new backend
