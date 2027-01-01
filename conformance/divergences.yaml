@@ -309,3 +309,17 @@
   # No golden shows this: compressed sizes depend on the zstd version, so the tool doesn't record them. In M4, a test of
   # the new code reads the file back after a flush and before closing.
   cases: []
+
+- id: directory-opens-as-empty-file
+  issue: https://github.com/PcapPlusPlus/PcapNgPlusPlus/issues/45
+  decision: fix
+  summary: Opening a directory succeeds and reads as an empty file, or hangs if its name contains .zst
+  legacy: >-
+    On Linux, macOS and similar systems, fopen() can open a directory, and only reading it fails.
+    light_pcapng_open_read() doesn't check for that: the directory opens and has no packets, or, if its name contains
+    .zst, the decompression loop never ends. With read_all_interfaces and a name without .zst, opening fails.
+  expected: Opening a directory fails on every platform, whatever its name and the open mode.
+  # directory.pcapng/all_interfaces isn't listed: legacy already fails to open it
+  cases:
+    - "test_read.py::test_read_directory[directory.pcapng-default]"
+    - "test_read.py::test_read_directory[directory.pcapng.zst-*]"

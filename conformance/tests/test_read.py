@@ -1,5 +1,7 @@
 """Read every corpus file with the backend under test and compare the dump with the golden recorded from legacy."""
 
+import sys
+
 import pytest
 
 from conftest import (
@@ -85,9 +87,31 @@ def test_read_missing_file(name, tool, backend, regen_golden, tmp_path, request)
     compare_with_golden(READ_GOLDEN_DIR / "missing" / f"{name}.json", actual, crash, regen_golden, request, backend)
 
 
+DIRECTORY_NAMES = ["directory.pcapng", "directory.pcapng.zst"]
+
+
+def directory_golden_path(name, mode):
+    return READ_GOLDEN_DIR / "directory" / name / f"{mode}.json"
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows doesn't open a directory as a file")
+@pytest.mark.parametrize("mode", READ_MODES)
+@pytest.mark.parametrize("name", DIRECTORY_NAMES)
+def test_read_directory(name, mode, tool, backend, regen_golden, tmp_path, request):
+    """light_pcapng_open_read() on a directory, which fopen() opens, but which can't be read."""
+    if is_zstd_case(name) and not tool.info["zstd"]:
+        pytest.skip("tool built without zstd")
+    path = tmp_path / name
+    path.mkdir()
+    golden = directory_golden_path(name, mode)
+    actual, crash = tool.read(backend, path, READ_MODES[mode], case_timeout(golden, regen_golden))
+    compare_with_golden(golden, actual, crash, regen_golden, request, backend)
+
+
 def test_no_stale_read_goldens(regen_golden):
     """Every read golden belongs to a corpus case. With --regen-golden, stale ones are deleted instead."""
     expected = {golden_path(case_id, mode) for case_id, _ in corpus_cases() for mode in READ_MODES}
     expected |= {READ_GOLDEN_DIR / "missing" / f"{name}.json" for name in MISSING_FILE_NAMES}
+    expected |= {directory_golden_path(name, mode) for name in DIRECTORY_NAMES for mode in READ_MODES}
     expected |= {after_end_golden_path(case_id) for case_id in AFTER_END_CASES}
     check_no_stale_goldens(READ_GOLDEN_DIR, expected, regen_golden)

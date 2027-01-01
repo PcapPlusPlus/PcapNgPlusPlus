@@ -41,7 +41,7 @@ Two more test modules:
 - `test_metamorphic.py` adds each option legacy ignores to a valid file and checks the dump doesn't change; it needs no goldens. See [Generated cases](#generated-cases).
 - `test_generator.py` checks the generator itself and needs no tool.
 
-`test_read_missing_file` reads a file that doesn't exist, under a `.pcapng` and a `.pcapng.zst` name.
+`test_read_missing_file` reads a file that doesn't exist, under a `.pcapng` and a `.pcapng.zst` name. `test_read_directory` reads a directory under such names, in both open modes; it's skipped on Windows.
 
 Each run:
 

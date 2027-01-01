@@ -87,9 +87,9 @@ Keeping them apart makes the block classes easy to unit-test on byte spans, keep
 class ByteSource {                 // reading
 public:
     virtual ~ByteSource() = default;
-    // Reads up to `size` bytes; returns how many, 0 at end of input. Errors are reported through status().
+    // Reads up to `size` bytes and returns how many; 0 is the end of the input. Throws PcapNgError if reading failed,
+    // after returning any bytes read before the failure.
     virtual size_t read(uint8_t* buffer, size_t size) = 0;
-    virtual IoStatus status() const = 0;
 };
 
 class ByteSink {                   // writing and appending
@@ -100,9 +100,13 @@ public:
 };
 ```
 
-- **Files:** `FileSource` and `FileSink` use `std::ifstream` and `std::ofstream` in binary mode (`std::ios::app` for append), with the stream's own buffer turned off. They read and write in large chunks, 64 KB to start with the benchmarks deciding, straight into the reader's or writer's own buffer (see "Efficiency"). That keeps iostreams' per-call overhead out of the per-packet path, and parsing never goes through the stream. A failed open throws `PcapNgError`; a failed read or write makes the call return false, with the reason in `lastError()`.
-- **Paths are UTF-8.** On Linux, macOS, FreeBSD and Android that needs no code, since paths are bytes. On Windows, one function converts the path to UTF-16 with `MultiByteToWideChar` and opens the stream with the `wchar_t` path, an extension MSVC and MinGW's `libstdc++` both provide. A path that isn't valid UTF-8 is opened as a narrow path in the ANSI code page, as legacy's `fopen` does, so every path that works today keeps working. It's about 20 lines in one place, and one conversion per open, so it's part of phase 1.
+- **Files:** `FileSource` and `FileSink` use `std::ifstream` and `std::ofstream` in binary mode (`std::ios::app` for append), with the stream's default buffer. Turning it off is not an option: libc++ then reads one byte at a time (4 MB/s, against 2.9 GB/s with the default buffer, measured on macOS). A 64 KB stream buffer doubles that speed, but it would be a second buffer of that size next to the reader's own; the benchmarks will tell if it's worth it. A failed read is detected with the stream's `bad()`. libc++ doesn't set it, so there a failed read looks like the end of the file. `BlockReader` still reports it if it cuts a block in the middle; only a failure exactly between two blocks goes unnoticed, as it does in legacy. They read and write in large chunks, 64 KB to start with the benchmarks deciding, into the reader's or writer's own buffer (see "Efficiency"). That keeps iostreams' per-call overhead out of the per-packet path, and parsing never goes through the stream. A failed open throws `PcapNgError`, and so does opening a directory, which legacy reads as an empty file on Linux and macOS (#45); so does a failed read, which `PcapNgReader::next()` catches: it returns false, with the reason in `lastError()`. Throwing means `BlockReader` can't miss a failed read and take it for the end of the file. A failed write makes the call return false.
+- **Paths are UTF-8.** On Linux, macOS, FreeBSD and Android that needs no code, since paths are bytes. On Windows, one function converts the path to UTF-16 with `MultiByteToWideChar` and opens the stream's `filebuf` with the `wchar_t` path, an extension MSVC and MinGW's `libstdc++` both provide. A path that isn't valid UTF-8 is opened as a narrow path in the ANSI code page, as legacy's `fopen` does, so every path that works today keeps working. It's about 20 lines in one place, and one conversion per open, so it's part of phase 1.
 - **zstd:** `ZstdSource` and `ZstdSink` wrap a `FileSource`/`FileSink` with zstd's streaming API. `ZstdSource` decompresses straight into the caller's buffer. They're built only with `PCAPNGPP_ZSTD`, and keep legacy's level mapping: 1–10 → zstd `level * 2 + 1`, 0 = uncompressed.
+- **Errors in `ZstdSource`** follow `ByteSource`'s rule: what was decompressed before the failure is returned first, and then `read()` throws. Unlike a file stream, zstd needs help with that:
+  - **It decompresses in small pieces,** at most 64 KB of input at a time, and returns as soon as it has some output. When one zstd call produces good data and then reaches damaged data, it reports only the error, and that data is lost. Measured on a file damaged at about 70%: one large call gave 0 good bytes, and 64 KB pieces gave 655,360.
+  - **It remembers that it failed,** and throws on every later call. After an error, zstd's next call can report success.
+  - **A file that ends in the middle of a zstd frame is an error,** not the end of the input.
 - **Choosing compression keeps legacy's rule:** a file name containing `.zst` is read as zstd, and `Options::zstdCompressionLevel > 0` writes zstd. Unlike legacy:
   - in a build without zstd, asking for compression throws `PcapNgError`; legacy ignores the level and writes an uncompressed file. The option exists in every build, so the API doesn't depend on build flags;
   - data that isn't zstd fails cleanly instead of hanging (#14);
@@ -399,7 +403,7 @@ classDiagram
 - **The library has its own namespace inside `pcpp`.** It's meant to be used inside PcapPlusPlus, which has over 20 `pcpp::internal` blocks and could add a `Timestamp` or `FileInfo` of its own. Two internal classes with the same name might not even fail to compile, since their headers are never included together. PcapPlusPlus's code, being in `pcpp`, writes `pcapng::PcapNgReader`.
 - **`ByteSpan`** is a small pointer-and-length type of our own, since C++14 has no `std::span`. Bodies, option values and packet data pass through it without copying.
 - **`PcapNgReader::next()`** loops:
-  1. `BlockReader::next()` returns the next `BlockView`, or end of file, or an error.
+  1. `BlockReader::next()` returns the next `BlockView`, or end of file, or an error. A `PcapNgError` from the source, for a failed read, is caught here and becomes an error too.
   2. If the body is shorter than its class's `MinBodySize`, that's an error.
   3. For an SHB, it parses `SectionHeaderBlock` and starts a new `SectionState`. The first SHB also fills `fileInfo()`.
   4. For an IDB, it parses `InterfaceDescriptionBlock` and adds it to the section.
@@ -429,13 +433,13 @@ The writer reproduces legacy's layout exactly, so the write and append goldens' 
 
 ## Efficiency
 
-The aim is the efficient limit for a streaming reader and writer: data copied once in and once out, parsed in place, and no allocation per packet once reading or writing is under way.
+The aim is the efficient limit for a streaming reader and writer: packet data copied as little as the file streams allow, parsed in place, and no allocation per packet once reading or writing is under way.
 
 **Where legacy spends its time and memory.** For every block it reads, `light_read_record()` `calloc`s the body and `fread`s it in. `parse_by_block_type()` then `calloc`s a second copy, and builds a linked list of option nodes, each allocated and copied. Writing does similar work per packet: it builds a block list, then serializes it. Removing that per-block work is the biggest difference, in speed, and in keeping peak memory flat.
 
 **Reading.**
 
-- **One copy, from the kernel into the reader's buffer.** The stream's own buffer is turned off (`rdbuf()->pubsetbuf(nullptr, 0)`, before opening), so data isn't first copied into the stream's buffer and then into ours.
+- **Large reads into the reader's buffer.** Depending on the standard library, the data may first go through the stream's small default buffer and then into ours. On macOS that took 23 ms for a 64 MB file, against 8.2 ms with unbuffered `fread()`: small next to parsing, and the price of using C++ streams. Parsing then copies nothing.
 - **A chunked buffer, with blocks parsed in place:**
   - the reader reads fixed-size chunks (64 KB to start) into its buffer;
   - a block that's entirely in the buffer is parsed where it is, and its packet is handed out as a view;
@@ -449,7 +453,7 @@ The aim is the efficient limit for a streaming reader and writer: data copied on
 **Writing.**
 
 - Each EPB's fields are serialized straight into one reusable write buffer, and the packet data is copied in once.
-- Full chunks go to an unbuffered stream.
+- Full chunks go to the stream.
 
 Packet data is copied exactly once on its way out. That copy can't be avoided, since the caller's buffer isn't in pcapng layout.
 
@@ -482,7 +486,7 @@ None of this is proven until the benchmarks show it on all 9 platforms. The benc
   - The differential fuzz target compares the two.
   - **Unit tests with Catch2 v3** cover the internal classes on byte buffers and plain values: `OptionIterator`, `BlockReader`/`BlockWriter`, each block class's parse and serialize round trip, `SectionState`'s timestamp conversion, `StringView`, and opening UTF-8 paths. Catch2 is kept in the project, as nlohmann/json is: its release's two amalgamated files, `catch_amalgamated.hpp` and `catch_amalgamated.cpp`, go in `tests/third_party/catch2/`, with the version recorded next to them. Catch2 is simpler than GoogleTest, with one assertion macro that prints both sides and sections instead of fixture classes, and it needs only C++14, where GoogleTest 1.17 needs C++17. The tests live in `tests/unit/` and run with `ctest` in every CI job that runs the conformance suite.
 
-## How the 19 divergences fall out of the design
+## How the 20 divergences fall out of the design
 
 | Issue | Where it's fixed |
 | --- | --- |
@@ -505,5 +509,6 @@ None of this is proven until the benchmarks show it on all 9 platforms. The benc
 | #40 append ignores the interface's resolution | `SectionState::findInterface()` |
 | #41 interfaces listed twice | `PcapNgReader`: after a scan, reading doesn't add to `interfaces()` |
 | #42 flush leaves data in zstd | `ZstdSink::flush()` |
+| #45 a directory opens as an empty file | `FileSource`'s constructor |
 
 One more change isn't a divergence entry yet: there's no 32-interface limit (see "Section state"). It changes the recorded behavior of `interfaces/max_plus_one`, `interfaces/forty`, `too_many_interfaces.pcapng` and `write/packets/link_types_33`. Its entry, issue and expected dumps come when the new code first runs the suite.
