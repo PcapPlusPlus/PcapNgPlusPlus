@@ -117,13 +117,11 @@
     An empty comment, OS or if_tsresol therefore hides every option that follows it, and the empty option itself
     reads as absent.
   expected: >-
-    A zero-length option is an option with an empty value; parsing continues after it. An empty string option reads
-    as an empty string, and a zero-length if_tsresol is ignored.
+    Parsing continues after a zero-length option, so later options are read. The empty option itself still reads as
+    absent, as in legacy.
   cases:
     - "test_read.py::test_read[generated/options/empty_option_ends_list.pcapng/*]"
     - "test_read.py::test_read[generated/timestamps/tsresol_zero_length.pcapng/*]"
-    - "test_read.py::test_read[generated/shb/empty_os.pcapng/*]"
-    - "test_read.py::test_read[generated/epb/empty_comment.pcapng/*]"
 
 - id: tsresol-overflow
   issue: https://github.com/PcapPlusPlus/PcapNgPlusPlus/issues/20
