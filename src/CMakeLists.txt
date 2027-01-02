@@ -1,5 +1,5 @@
 # The new implementation. STATIC by default, SHARED with BUILD_SHARED_LIBS
-add_library(pcapngpp FileSource.cpp)
+add_library(pcapngpp BlockReader.cpp FileSource.cpp)
 target_include_directories(pcapngpp PUBLIC ${PROJECT_SOURCE_DIR}/include)
 
 if(MSVC)

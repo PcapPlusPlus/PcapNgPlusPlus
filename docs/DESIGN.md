@@ -121,6 +121,10 @@ public:
 - the total length fits in what's left of the input, so a garbage length is a clean error and not a 4 GB allocation (#16);
 - the trailing length matches the leading one.
 
+A block that fails these checks, or is cut off, makes `next()` throw `PcapNgError`, as a failed read does; it returns false only at the end of the input.
+
+**The first version is smaller than this design.** It reads only the host's byte order, `BlockView` has a pointer and a size instead of a `ByteSpan`, and each block is read separately, without the 64 KB buffer. Byte order and `ByteSpan` come with the code that needs them, and the buffer if the benchmarks show it's worth it.
+
 **Byte order is detected here, not in the SHB class.** An SHB's total length comes *before* the byte-order magic that says how to read it. So `BlockReader` reads the type and the raw length, and when the type is an SHB it peeks at the magic. Only then does it interpret the length. That order then applies to every block of the section, and goes to the block classes in each `BlockView` (#18). The SHB's type, `0x0A0D0D0A`, reads the same in both byte orders, which is what makes this work.
 
 `BlockWriter` writes a block from its type and body, computing the total length, padding and trailing length. The writer always writes the host's byte order, as legacy does.
@@ -353,7 +357,7 @@ classDiagram
         -ByteSource& source
         -vector~uint8_t~ buffer
         -ByteOrder order
-        +next(BlockView&) ReadStatus
+        +next(BlockView&) bool
     }
     class BlockWriter {
         -ByteSink& sink
@@ -403,7 +407,7 @@ classDiagram
 - **The library has its own namespace inside `pcpp`.** It's meant to be used inside PcapPlusPlus, which has over 20 `pcpp::internal` blocks and could add a `Timestamp` or `FileInfo` of its own. Two internal classes with the same name might not even fail to compile, since their headers are never included together. PcapPlusPlus's code, being in `pcpp`, writes `pcapng::PcapNgReader`.
 - **`ByteSpan`** is a small pointer-and-length type of our own, since C++14 has no `std::span`. Bodies, option values and packet data pass through it without copying.
 - **`PcapNgReader::next()`** loops:
-  1. `BlockReader::next()` returns the next `BlockView`, or end of file, or an error. A `PcapNgError` from the source, for a failed read, is caught here and becomes an error too.
+  1. `BlockReader::next()` gives the next `BlockView`, or returns false at the end of the file. It throws `PcapNgError` for a damaged block or a failed read, which `PcapNgReader::next()` catches and turns into an error.
   2. If the body is shorter than its class's `MinBodySize`, that's an error.
   3. For an SHB, it parses `SectionHeaderBlock` and starts a new `SectionState`. The first SHB also fills `fileInfo()`.
   4. For an IDB, it parses `InterfaceDescriptionBlock` and adds it to the section.
