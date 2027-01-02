@@ -123,9 +123,9 @@ public:
 
 A block that fails these checks, or is cut off, makes `next()` throw `PcapNgError`, as a failed read does; it returns false only at the end of the input.
 
-**The first version is smaller than this design.** It reads only the host's byte order, `BlockView` has a pointer and a size instead of a `ByteSpan`, and each block is read separately, without the 64 KB buffer. Byte order and `ByteSpan` come with the code that needs them, and the buffer if the benchmarks show it's worth it.
+**The first version is smaller than this design.** `BlockView` has a pointer and a size instead of a `ByteSpan`, and each block is read separately, without the 64 KB buffer. `ByteSpan` comes with the code that needs it, and the buffer if the benchmarks show it's worth it.
 
-**Byte order is detected here, not in the SHB class.** An SHB's total length comes *before* the byte-order magic that says how to read it. So `BlockReader` reads the type and the raw length, and when the type is an SHB it peeks at the magic. Only then does it interpret the length. That order then applies to every block of the section, and goes to the block classes in each `BlockView` (#18). The SHB's type, `0x0A0D0D0A`, reads the same in both byte orders, which is what makes this work.
+**Byte order is detected here, not in the SHB class.** An SHB's total length comes *before* the byte-order magic that says how to read it. So `BlockReader` reads the type and the raw length, and when the type is an SHB it peeks at the magic. Only then does it interpret the length. That order then applies to every block of the section, and goes to the block classes in each `BlockView` (#18). The SHB's type, `0x0A0D0D0A`, reads the same in both byte orders, which is what makes this work. A magic that's wrong in both byte orders is taken as little-endian, since legacy never checks it and reads such files.
 
 `BlockWriter` writes a block from its type and body, computing the total length, padding and trailing length. The writer always writes the host's byte order, as legacy does.
 
