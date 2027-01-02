@@ -6,7 +6,6 @@
 
 #include <algorithm>
 #include <cstdint>
-#include <cstring>
 #include <string>
 #include <utility>
 #include <vector>
@@ -43,20 +42,31 @@ namespace
 		size_t m_Position = 0;
 	};
 
-	void appendUint32(std::vector<uint8_t>& data, uint32_t value)
+	void appendUint32(std::vector<uint8_t>& data, uint32_t value, ByteOrder byteOrder = ByteOrder::LittleEndian)
 	{
-		uint8_t bytes[sizeof(value)];
-		std::memcpy(bytes, &value, sizeof(value));
-		data.insert(data.end(), bytes, bytes + sizeof(value));
+		for (int i = 0; i < 4; i++)
+		{
+			const int shift = byteOrder == ByteOrder::LittleEndian ? i * 8 : 24 - i * 8;
+			data.push_back(static_cast<uint8_t>(value >> shift));
+		}
 	}
 
-	void appendBlock(std::vector<uint8_t>& data, uint32_t type, const std::vector<uint8_t>& body)
+	void appendBlock(std::vector<uint8_t>& data, uint32_t type, const std::vector<uint8_t>& body,
+	                 ByteOrder byteOrder = ByteOrder::LittleEndian)
 	{
 		const auto totalLength = static_cast<uint32_t>(body.size() + 12);
-		appendUint32(data, type);
-		appendUint32(data, totalLength);
+		appendUint32(data, type, byteOrder);
+		appendUint32(data, totalLength, byteOrder);
 		data.insert(data.end(), body.begin(), body.end());
-		appendUint32(data, totalLength);
+		appendUint32(data, totalLength, byteOrder);
+	}
+
+	void appendSectionHeader(std::vector<uint8_t>& data, ByteOrder byteOrder, uint32_t magic = 0x1a2b3c4d)
+	{
+		std::vector<uint8_t> body;
+		appendUint32(body, magic, byteOrder);
+		body.resize(16);
+		appendBlock(data, 0x0a0d0d0a, body, byteOrder);
 	}
 
 	std::vector<uint8_t> bodyOf(const BlockView& block)
@@ -173,4 +183,51 @@ TEST_CASE("A failed read between two blocks isn't the end of the input", "[Block
 	BlockView block;
 	REQUIRE(reader.next(block));
 	CHECK_THROWS_WITH(reader.next(block), "MemorySource failed");
+}
+
+TEST_CASE("Numbers are read in the given byte order", "[ByteOrder]")
+{
+	const uint8_t bytes[] = { 0x81, 0x92, 0xa3, 0xb4 };
+	CHECK(readUint32(bytes, ByteOrder::LittleEndian) == 0xb4a39281);
+	CHECK(readUint32(bytes, ByteOrder::BigEndian) == 0x8192a3b4);
+}
+
+TEST_CASE("Each section is read in its own byte order", "[BlockReader]")
+{
+	std::vector<uint8_t> sourceData;
+	const auto orders = { ByteOrder::BigEndian, ByteOrder::LittleEndian, ByteOrder::BigEndian };
+	for (const auto byteOrder : orders)
+	{
+		appendSectionHeader(sourceData, byteOrder);
+		appendBlock(sourceData, 6, { 1, 2, 3, 4 }, byteOrder);
+	}
+
+	MemorySource source(sourceData);
+	BlockReader reader(source);
+	BlockView block;
+	for (const auto byteOrder : orders)
+	{
+		REQUIRE(reader.next(block));
+		CHECK(block.type == 0x0a0d0d0a);
+		CHECK(block.bodySize == 16);
+		CHECK(block.byteOrder == byteOrder);
+
+		REQUIRE(reader.next(block));
+		CHECK(block.type == 6);
+		CHECK(bodyOf(block) == std::vector<uint8_t>{ 1, 2, 3, 4 });
+		CHECK(block.byteOrder == byteOrder);
+	}
+	CHECK_FALSE(reader.next(block));
+}
+
+TEST_CASE("A section with a wrong byte-order magic is read as little-endian", "[BlockReader]")
+{
+	std::vector<uint8_t> sourceData;
+	appendSectionHeader(sourceData, ByteOrder::LittleEndian, 0x12345678);
+
+	MemorySource source(sourceData);
+	BlockReader reader(source);
+	BlockView block;
+	REQUIRE(reader.next(block));
+	CHECK(block.byteOrder == ByteOrder::LittleEndian);
 }
