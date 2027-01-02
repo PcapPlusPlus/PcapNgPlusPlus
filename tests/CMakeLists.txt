@@ -6,7 +6,7 @@ if(ANDROID)
   target_link_libraries(catch2 PUBLIC log)
 endif()
 
-add_executable(pcapngpp-unit-tests unit/FileSourceTests.cpp)
+add_executable(pcapngpp-unit-tests unit/BlockReaderTests.cpp unit/FileSourceTests.cpp)
 target_link_libraries(pcapngpp-unit-tests PRIVATE pcapngpp catch2)
 # The unit tests cover internal classes, whose headers are in src/
 target_include_directories(pcapngpp-unit-tests PRIVATE ${PROJECT_SOURCE_DIR}/src)
